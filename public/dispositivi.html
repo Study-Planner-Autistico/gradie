@@ -1,0 +1,67 @@
+<!doctype html>
+<!--
+  Strumento di sviluppo, non fa parte dell'app: mostra il sito locale dentro le cornici di iPhone e iPad.
+  Con Expo avviato: http://localhost:8082/dispositivi.html  (entrambi)
+                    http://localhost:8082/dispositivi.html?d=iphone  oppure  ?d=ipad
+  Altri parametri: &p=/agenda  (pagina da aprire),  &r=1  (iPad in orizzontale).
+-->
+<html lang="it">
+<head>
+<meta charset="utf-8" />
+<title>iPhone e iPad</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #EEEDF8; font-family: -apple-system, system-ui, sans-serif; overflow: hidden; }
+  #stage { position: absolute; top: 0; left: 0; display: flex; gap: 48px; align-items: flex-start; padding: 32px; transform-origin: 0 0; }
+  .dev { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  .label { font-weight: 700; color: #5D55D7; font-size: 22px; }
+  .frame { background: #1C1C1E; padding: 14px; border-radius: 56px; box-shadow: 0 20px 50px rgba(0,0,0,.25); }
+  .ipad .frame { border-radius: 40px; padding: 22px; }
+  iframe { display: block; border: 0; background: #fff; border-radius: 44px; }
+  .ipad iframe { border-radius: 20px; }
+  .bar { display: flex; gap: 8px; min-height: 36px; }
+  button { font: inherit; font-size: 15px; padding: 6px 12px; border-radius: 10px; border: 2px solid #D8D6F2; background: #fff; cursor: pointer; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="dev iphone">
+    <div class="label">iPhone</div>
+    <div class="bar"><button onclick="reloadAll()">Ricarica</button></div>
+    <div class="frame"><iframe id="phone" width="393" height="852"></iframe></div>
+  </div>
+  <div class="dev ipad">
+    <div class="label">iPad</div>
+    <div class="bar"><button onclick="rotate()">Ruota iPad</button><button onclick="reloadAll()">Ricarica</button></div>
+    <div class="frame"><iframe id="tablet" width="820" height="1180"></iframe></div>
+  </div>
+</div>
+<script>
+  const q = new URLSearchParams(location.search);
+  const which = q.get('d'); // 'iphone', 'ipad' o niente (entrambi)
+  const page = q.get('p') || '/home';
+  const stage = document.getElementById('stage');
+  const phone = document.getElementById('phone');
+  const tablet = document.getElementById('tablet');
+  if (which === 'iphone') document.querySelector('.ipad').remove();
+  else if (which === 'ipad') document.querySelector('.iphone').remove();
+  else document.querySelector('.iphone .bar').style.visibility = 'hidden';
+  if (q.get('r') === '1') [tablet.width, tablet.height] = [1180, 820];
+  for (const f of document.querySelectorAll('iframe')) f.src = page;
+  function fit() {
+    stage.style.transform = 'none';
+    const s = Math.min(1, innerWidth / stage.scrollWidth, innerHeight / stage.scrollHeight);
+    stage.style.transform = `scale(${s})`;
+    stage.style.left = Math.max(0, (innerWidth - stage.scrollWidth * s) / 2) + 'px';
+  }
+  function rotate() {
+    [tablet.width, tablet.height] = [tablet.height, tablet.width];
+    fit();
+  }
+  function reloadAll() {
+    for (const f of document.querySelectorAll('iframe')) f.contentWindow.location.reload();
+  }
+  addEventListener('resize', fit);
+  fit();
+</script>
+</body>
+</html>
