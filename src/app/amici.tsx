@@ -1,7 +1,9 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
-import { Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { useCallback, useState } from 'react';
+import { Platform, Pressable, ScrollView, Text, TextInput, View, type LayoutRectangle } from 'react-native';
+import Animated, { useReducedMotion, useSharedValue } from 'react-native-reanimated';
 import { FriendAvatar } from '../components/FriendAvatar';
+import { FriendsIntro } from '../components/FriendsIntro';
 import { success, tap } from '../components/haptics';
 import { Icon } from '../components/icons';
 import { Segmented } from '../components/onboarding';
@@ -13,9 +15,10 @@ import { useTheme } from '../theme';
 /**
  * Amici e richieste (dec. 187): si apre da Profilo > Amici ("Vedi tutti" o "Richieste di amicizia").
  * Amici: tutti, con la ricerca; un tocco apre il profilo. Richieste: ricevute (accetta / rifiuta) e inviate (annulla).
+ * Da "Vedi tutti" (`intro=1`) l'elenco arriva con l'animazione di FriendsIntro (dec. 239).
  */
 export default function Amici() {
-  const { tab } = useLocalSearchParams<{ tab?: string }>();
+  const { tab, intro } = useLocalSearchParams<{ tab?: string; intro?: string }>();
   const { colors, typography, spacing, radius } = useTheme();
   const T = t.profile.hub;
   const state = useFriends();
@@ -27,8 +30,25 @@ export default function Amici() {
   const [query, setQuery] = useState('');
   const shown = friends.filter((f) => f.name.toLowerCase().includes(query.trim().toLowerCase()));
 
+  // Intro animata: si misura dove stanno le righe, poi gli avatar ci volano dentro.
+  const reduce = useReducedMotion();
+  const [playing, setPlaying] = useState(intro === '1' && tab !== 'requests' && !reduce && friends.length > 0);
+  const listOpacity = useSharedValue(playing ? 0 : 1);
+  const [viewH, setViewH] = useState(0);
+  const [list, setList] = useState<LayoutRectangle | null>(null);
+  const [rows, setRows] = useState<Record<string, LayoutRectangle>>({});
+  const stop = useCallback(() => {
+    setPlaying(false);
+    listOpacity.set(1);
+  }, [listOpacity]);
+  const ready = playing && viewH > 0 && list !== null && shown.every((f) => rows[f.id]);
+  const flying = ready ? shown.filter((f) => list.y + rows[f.id].y < viewH) : [];
+  const targets = ready ? flying.map((f) => ({ x: list.x + rows[f.id].x + spacing.lg + 22, y: list.y + rows[f.id].y + rows[f.id].height / 2 })) : [];
+  const center = ready ? { x: list.x + list.width / 2, y: list.y + Math.max(150, (viewH - list.y) / 2 - spacing.xl) } : { x: 0, y: 0 };
+
   return (
     <ScrollView
+      onLayout={(e) => setViewH(e.nativeEvent.layout.height)}
       style={{ backgroundColor: Platform.OS === 'ios' ? 'transparent' : colors.bg }}
       contentContainerStyle={{ padding: spacing.xl, paddingTop: spacing.xxxl, gap: spacing.xl, paddingBottom: spacing.giant }}
       keyboardShouldPersistTaps="handled"
@@ -44,20 +64,50 @@ export default function Amici() {
           }}
           accessibilityRole="button"
           accessibilityLabel={T.add}
-          style={({ pressed }) => ({ width: 44, height: 44, borderRadius: 22, backgroundColor: colors.selected, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}
+          style={({ pressed }) => ({
+            width: 44,
+            height: 44,
+            borderRadius: 22,
+            backgroundColor: colors.selected,
+            alignItems: 'center',
+            justifyContent: 'center',
+            opacity: pressed ? 0.6 : 1,
+          })}
         >
           <Icon name="person-add-outline" size={22} color={colors.selectedText} />
         </Pressable>
       </View>
-      <Segmented options={tabs} value={tabs[current]} onChange={(v) => setCurrent(tabs.indexOf(v))} />
+      <Segmented
+        options={tabs}
+        value={tabs[current]}
+        onChange={(v) => {
+          if (playing) stop();
+          setCurrent(tabs.indexOf(v));
+        }}
+      />
 
       {current === 0 ? (
         <>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, height: 44, paddingHorizontal: spacing.md, borderRadius: radius.lg, backgroundColor: colors.surfaceMuted, borderWidth: 2, borderColor: colors.border }}>
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: spacing.sm,
+              height: 44,
+              paddingHorizontal: spacing.md,
+              borderRadius: radius.lg,
+              backgroundColor: colors.surfaceMuted,
+              borderWidth: 2,
+              borderColor: colors.border,
+            }}
+          >
             <Icon name="search-outline" size={18} color={colors.textTertiary} />
             <TextInput
               value={query}
-              onChangeText={setQuery}
+              onChangeText={(v) => {
+                if (playing) stop();
+                setQuery(v);
+              }}
               placeholder={T.search}
               placeholderTextColor={colors.textTertiary}
               accessibilityLabel={T.search}
@@ -67,17 +117,21 @@ export default function Amici() {
           {shown.length === 0 ? (
             <EmptyState icon="people-outline" message={T.noFriends} />
           ) : (
-            <View style={{ borderRadius: radius.xl, backgroundColor: colors.surface, overflow: 'hidden' }}>
+            <Animated.View
+              onLayout={(e) => setList(e.nativeEvent.layout)}
+              style={{ borderRadius: radius.xl, backgroundColor: colors.surface, overflow: 'hidden', opacity: listOpacity }}
+            >
               {shown.map((f, i) => (
                 <PersonRow
                   key={f.id}
                   person={f}
                   first={i === 0}
+                  onLayout={playing ? (l) => setRows((r) => ({ ...r, [f.id]: l })) : undefined}
                   onPress={() => router.push({ pathname: '/amico/[id]', params: { id: f.id } })}
                   trailing={<Icon name="chevron-forward" size={18} color={colors.textTertiary} />}
                 />
               ))}
-            </View>
+            </Animated.View>
           )}
         </>
       ) : incoming.length === 0 && outgoing.length === 0 ? (
@@ -117,6 +171,7 @@ export default function Amici() {
           )}
         </>
       )}
+      {ready && <FriendsIntro people={flying} targets={targets} center={center} listOpacity={listOpacity} onDone={stop} />}
     </ScrollView>
   );
 }
@@ -133,10 +188,25 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
   );
 }
 
-function PersonRow({ person, first, detail, trailing, onPress }: { person: Person; first: boolean; detail?: string; trailing?: React.ReactNode; onPress?: () => void }) {
+function PersonRow({
+  person,
+  first,
+  detail,
+  trailing,
+  onPress,
+  onLayout,
+}: {
+  person: Person;
+  first: boolean;
+  detail?: string;
+  trailing?: React.ReactNode;
+  onPress?: () => void;
+  onLayout?: (layout: LayoutRectangle) => void;
+}) {
   const { colors, typography, spacing } = useTheme();
   return (
     <Pressable
+      onLayout={onLayout && ((e) => onLayout(e.nativeEvent.layout))}
       onPress={
         onPress &&
         (() => {

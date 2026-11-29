@@ -1,20 +1,21 @@
 // Amici (dec. 183, 187): chi hai smesso di seguire e chi hai bloccato, le richieste d'amicizia ricevute e inviate,
 // gli amici aggiunti col codice o col QR. Stato solo in memoria: nessun backend (dec. 53).
 import { useSyncExternalStore } from 'react';
-import { demoFollowers, demoFollowing, demoFriends, demoPeople } from '../data/demo';
+import { demoFollowers, demoFollowing, demoFriends, demoPeople, demoRequests } from '../data/demo';
 import { myTag } from './profile';
 
 export type Person = { id: string; name: string; initials: string; color: string; code: string };
 
 // Utenti di esempio con il loro codice (le 4 cifre dopo #, come in Profilo > QR).
 const people: Person[] = [
-  ...demoFriends.map((f, i) => ({ ...f, code: ['1024', '2718', '3141', '4669'][i] ?? `50${i}0` })),
+  ...demoFriends,
   { id: 'p1', name: 'Giulia', initials: 'GM', color: '#7A4FB5', code: '5821' },
   { id: 'p2', name: 'Matteo', initials: 'MC', color: '#1F7A8C', code: '6034' },
   { id: 'p3', name: 'Elena', initials: 'ER', color: '#A33B6B', code: '7177' },
   { id: 'p4', name: 'Davide', initials: 'DS', color: '#5B6B2E', code: '8250' },
   { id: 'p5', name: 'Aurora', initials: 'AL', color: '#B5602E', code: '9312' },
   ...demoPeople,
+  ...demoRequests,
 ];
 
 type FriendsState = {
@@ -28,7 +29,7 @@ type FriendsState = {
   outgoing: string[];
 };
 
-let state: FriendsState = { unfollowed: [], blocked: [], added: [], incoming: ['p1', 'p2'], outgoing: [] };
+let state: FriendsState = { unfollowed: [], blocked: [], added: [], incoming: ['p1', 'p2', ...demoRequests.map((p) => p.id)], outgoing: [] };
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
 const subscribe = (l: () => void) => {

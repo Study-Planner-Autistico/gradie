@@ -160,13 +160,29 @@ export const demoClassChat: Record<string, DemoClassMessage[]> = {
   ],
 };
 
-/** Profilo (dec. 133): iscrizione, amici (con iniziali finché non ci sono gli avatar). */
+/** Profilo (dec. 133): iscrizione, amici (con iniziali finché non ci sono gli avatar), 20 di esempio con il codice dopo #. */
 export const demoMe = { joinedYear: 2026 };
 export const demoFriends = [
-  { id: 'f1', name: 'Marco', initials: 'MR', color: '#2F5DA8' },
-  { id: 'f2', name: 'Sofia', initials: 'SP', color: '#B23A48' },
-  { id: 'f3', name: 'Luca', initials: 'LB', color: '#2E6B4F' },
-  { id: 'f4', name: 'Chiara', initials: 'CF', color: '#C77A2E' },
+  { id: 'f1', name: 'Marco', initials: 'MR', color: '#2F5DA8', code: '1024' },
+  { id: 'f2', name: 'Sofia', initials: 'SP', color: '#B23A48', code: '2718' },
+  { id: 'f3', name: 'Luca', initials: 'LB', color: '#2E6B4F', code: '3141' },
+  { id: 'f4', name: 'Chiara', initials: 'CF', color: '#C77A2E', code: '4669' },
+  { id: 'f5', name: 'Lorenzo', initials: 'LD', color: '#3D5A99', code: '2043' },
+  { id: 'f6', name: 'Giorgia', initials: 'GR', color: '#A2405E', code: '2156' },
+  { id: 'f7', name: 'Andrea', initials: 'AP', color: '#2F6E5A', code: '2287' },
+  { id: 'f8', name: 'Francesca', initials: 'FL', color: '#B0702F', code: '2390' },
+  { id: 'f9', name: 'Simone', initials: 'SC', color: '#4E5BA6', code: '2475' },
+  { id: 'f10', name: 'Sara', initials: 'SV', color: '#9B3F6E', code: '2531' },
+  { id: 'f11', name: 'Gabriele', initials: 'GF', color: '#3A7247', code: '2649' },
+  { id: 'f12', name: 'Valentina', initials: 'VB', color: '#B4553A', code: '2802' },
+  { id: 'f13', name: 'Nicolò', initials: 'NA', color: '#2D6A8A', code: '2914' },
+  { id: 'f14', name: 'Camilla', initials: 'CG', color: '#8E4A9E', code: '3057' },
+  { id: 'f15', name: 'Pietro', initials: 'PM', color: '#5F6F2C', code: '3268' },
+  { id: 'f16', name: 'Ginevra', initials: 'GT', color: '#A8494A', code: '3392' },
+  { id: 'f17', name: 'Edoardo', initials: 'EZ', color: '#365F8F', code: '3485' },
+  { id: 'f18', name: 'Anna', initials: 'AR', color: '#9A5A2B', code: '3576' },
+  { id: 'f19', name: 'Leonardo', initials: 'LC', color: '#3F7A6A', code: '3690' },
+  { id: 'f20', name: 'Noemi', initials: 'NP', color: '#7B4FA8', code: '3813' },
 ];
 
 /** Altre persone di esempio per Seguiti e Follower (dec. 229), con il codice dopo #. */
@@ -179,6 +195,47 @@ export const demoPeople = [
   { id: 'n6', name: 'Alice', initials: 'AT', color: '#A3473B', code: '1621' },
   { id: 'n7', name: 'Tommaso', initials: 'TN', color: '#4D7A2E', code: '1704' },
   { id: 'n8', name: 'Greta', initials: 'GS', color: '#2E6B8C', code: '1862' },
+];
+/** Persone di esempio che ti hanno chiesto l'amicizia (con Giulia e Matteo fanno 40 richieste ricevute). */
+export const demoRequests = [
+  { id: 'r1', name: 'Emma', initials: 'EB', color: '#2F5DA8', code: '6111' },
+  { id: 'r2', name: 'Filippo', initials: 'FL', color: '#B23A48', code: '6208' },
+  { id: 'r3', name: 'Ludovica', initials: 'LS', color: '#2E6B4F', code: '6305' },
+  { id: 'r4', name: 'Mattia', initials: 'MC', color: '#C77A2E', code: '6402' },
+  { id: 'r5', name: 'Rebecca', initials: 'RM', color: '#5A4FB0', code: '6499' },
+  { id: 'r6', name: 'Christian', initials: 'CT', color: '#9C3D7A', code: '6596' },
+  { id: 'r7', name: 'Arianna', initials: 'AD', color: '#2F7D6D', code: '6693' },
+  { id: 'r8', name: 'Daniele', initials: 'DN', color: '#B5602E', code: '6790' },
+  { id: 'r9', name: 'Elisa', initials: 'EV', color: '#3B6FB6', code: '6887' },
+  { id: 'r10', name: 'Samuele', initials: 'SF', color: '#A3473B', code: '6984' },
+  { id: 'r11', name: 'Irene', initials: 'IP', color: '#4D7A2E', code: '7081' },
+  { id: 'r12', name: 'Giacomo', initials: 'GZ', color: '#2E6B8C', code: '7178' },
+  { id: 'r13', name: 'Vittoria', initials: 'VG', color: '#7A4FB5', code: '7275' },
+  { id: 'r14', name: 'Michele', initials: 'MR', color: '#1F7A8C', code: '7372' },
+  { id: 'r15', name: 'Bianca', initials: 'BB', color: '#A33B6B', code: '7469' },
+  { id: 'r16', name: 'Stefano', initials: 'SL', color: '#5B6B2E', code: '7566' },
+  { id: 'r17', name: 'Caterina', initials: 'CS', color: '#2F5DA8', code: '7663' },
+  { id: 'r18', name: 'Emanuele', initials: 'EC', color: '#B23A48', code: '7760' },
+  { id: 'r19', name: 'Marta', initials: 'MM', color: '#2E6B4F', code: '7857' },
+  { id: 'r20', name: 'Jacopo', initials: 'JT', color: '#C77A2E', code: '7954' },
+  { id: 'r21', name: 'Benedetta', initials: 'BD', color: '#5A4FB0', code: '8051' },
+  { id: 'r22', name: 'Diego', initials: 'DN', color: '#9C3D7A', code: '8148' },
+  { id: 'r23', name: 'Nicole', initials: 'NV', color: '#2F7D6D', code: '8245' },
+  { id: 'r24', name: 'Antonio', initials: 'AF', color: '#B5602E', code: '8342' },
+  { id: 'r25', name: 'Gaia', initials: 'GP', color: '#3B6FB6', code: '8439' },
+  { id: 'r26', name: 'Francesco', initials: 'FZ', color: '#A3473B', code: '8536' },
+  { id: 'r27', name: 'Asia', initials: 'AG', color: '#4D7A2E', code: '8633' },
+  { id: 'r28', name: 'Raffaele', initials: 'RR', color: '#2E6B8C', code: '8730' },
+  { id: 'r29', name: 'Ilaria', initials: 'IB', color: '#7A4FB5', code: '8827' },
+  { id: 'r30', name: 'Cristian', initials: 'CL', color: '#1F7A8C', code: '8924' },
+  { id: 'r31', name: 'Viola', initials: 'VS', color: '#A33B6B', code: '9021' },
+  { id: 'r32', name: 'Manuel', initials: 'MC', color: '#5B6B2E', code: '9118' },
+  { id: 'r33', name: 'Eleonora', initials: 'EM', color: '#2F5DA8', code: '9215' },
+  { id: 'r34', name: 'Paolo', initials: 'PT', color: '#B23A48', code: '9313' },
+  { id: 'r35', name: 'Rachele', initials: 'RD', color: '#2E6B4F', code: '9410' },
+  { id: 'r36', name: 'Enea', initials: 'EN', color: '#C77A2E', code: '9507' },
+  { id: 'r37', name: 'Serena', initials: 'SV', color: '#5A4FB0', code: '9604' },
+  { id: 'r38', name: 'Giulio', initials: 'GF', color: '#9C3D7A', code: '9701' },
 ];
 /** Chi segui e chi ti segue (id di demoFriends, delle persone di esempio in state/friends e di demoPeople). */
 export const demoFollowing = ['f1', 'f2', 'f3', 'f4', 'p3', 'p4', 'p5', 'n1', 'n2', 'n3', 'n4', 'n5', 'n6', 'n7'];

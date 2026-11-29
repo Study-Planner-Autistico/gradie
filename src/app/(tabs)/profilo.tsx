@@ -271,7 +271,7 @@ function Friends() {
         <Pressable
           onPress={() => {
             tap();
-            router.push('/amici');
+            router.push({ pathname: '/amici', params: { intro: '1' } });
           }}
           accessibilityRole="button"
           hitSlop={8}
