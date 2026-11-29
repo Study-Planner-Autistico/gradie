@@ -104,8 +104,7 @@ export default function Lavagna() {
     };
   }, [id]);
 
-  const toggleRuler = () =>
-    setRuler((r) => (r ? null : { cx: size.w / 2, cy: size.h / 2.4, angle: 0, length: 12 * CM, thickness: 64 }));
+  const toggleRuler = () => setRuler((r) => (r ? null : { cx: size.w / 2, cy: size.h / 2.4, angle: 0, length: 12 * CM, thickness: 64 }));
   const [selected, setSelected] = useState<string[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
 
@@ -170,10 +169,12 @@ export default function Lavagna() {
         onUndo={undo}
         onRedo={redo}
         onRevert={(g) => revertGroup(boardId, g)}
+        // Forme: il pannello si chiude e lo stesso tocco disegna già la forma (dec. 234).
+        onTouchBoard={() => tool === 'shapes' && panel !== 'none' && setPanel('none')}
       />
 
-      {/* Con un pannello dello strumento aperto, il primo tocco sulla lavagna lo chiude soltanto, senza scrivere (dec. 177). */}
-      {panel !== 'none' && <View style={StyleSheet.absoluteFill} onStartShouldSetResponder={() => true} onResponderGrant={() => setPanel('none')} />}
+      {/* Con un pannello dello strumento aperto, il primo tocco sulla lavagna lo chiude soltanto, senza scrivere (dec. 177); non con le forme (dec. 234). */}
+      {panel !== 'none' && tool !== 'shapes' && <View style={StyleSheet.absoluteFill} onStartShouldSetResponder={() => true} onResponderGrant={() => setPanel('none')} />}
 
       {/* Annulla e ripeti, a destra a metà altezza (dec. 116). */}
       <SafeAreaView edges={['right']} pointerEvents="box-none" style={{ position: 'absolute', top: 0, bottom: 0, right: 0, justifyContent: 'center' }}>

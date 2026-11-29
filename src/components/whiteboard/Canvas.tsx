@@ -21,7 +21,7 @@ import {
   bounds,
   CM,
   contains,
-  eraseStroke,
+  eraseStrokeAt,
   hitsStroke,
   inLasso,
   intersects,
@@ -30,6 +30,7 @@ import {
   pathD,
   projectOnEdge,
   rectFrom,
+  scaleItem,
   snapToRuler,
   stabilize,
   textMetrics,
@@ -53,7 +54,8 @@ const ERASER_RADIUS = 10;
 /** Tocco a più dita (dec. 116): le dita devono appoggiarsi entro TAP_DELAY e il tocco finire entro TAP_MAX. */
 const TAP_DELAY = 500;
 const TAP_MAX = 1000;
-const TAP_SLOP = 30;
+/** Oltre questo spostamento (o allargamento) delle dita il tocco diventa scorrimento o zoom. */
+const MULTI_SLOP = 24;
 const isOpenShape = (s: ShapeKind) => s === 'line' || s === 'arrow';
 /** Su iPad si scrive e si cancella solo con la Pencil; il dito scorre (dec. 168). */
 const isPad = Platform.OS === 'ios' && Platform.isPad;
@@ -62,6 +64,27 @@ const ZOOM_MIN = 0.5;
 const ZOOM_MAX = 4;
 /** Frenata dello scorrimento dopo aver alzato le dita, per millisecondo (come quella normale di iOS). */
 const GLIDE_DECAY = 0.998;
+/** Testo in scrittura (dec. 234): campo ampio, così con la Pencil si scrive a mano dentro il campo (Scribble). */
+const EDIT_MIN_W = 280;
+const EDIT_MIN_H = textMetrics.lineHeight * 3;
+/** Raggio (punti dello schermo) entro cui un tocco prende la x rossa della selezione. */
+const X_HIT = 22;
+/** Maniglie della selezione (dec. 235): raggio del tocco e del disegno, in punti dello schermo. */
+const HANDLE_HIT = 18;
+const HANDLE_R = 6;
+/** Misura minima (unità del foglio) a cui si può rimpicciolire la selezione. */
+const MIN_SIDE = 8;
+/** Maniglie: angoli (proporzionali) e metà dei lati (una sola direzione), come posizione nel riquadro da 0 a 1. */
+const HANDLES = [
+  [0, 0],
+  [0.5, 0],
+  [1, 0],
+  [1, 0.5],
+  [1, 1],
+  [0.5, 1],
+  [0, 1],
+  [0, 0.5],
+] as const;
 
 type Drag =
   | { mode: 'draw'; points: Pt[] }
@@ -71,6 +94,7 @@ type Drag =
   | { mode: 'rect'; start: Pt }
   | { mode: 'lasso'; points: Pt[] }
   | { mode: 'move'; last: Pt; total: Pt }
+  | { mode: 'resize'; anchor: Pt; handle: Pt; uniform: boolean; hx: boolean; hy: boolean; orig: BoardItem[]; sx: number; sy: number }
   | { mode: 'shape'; start: Pt }
   | { mode: 'rulerMove'; last: Pt }
   | { mode: 'rulerRotate'; grab: number; startAngle: number }
@@ -109,7 +133,10 @@ export function Canvas({
   onRedo,
   onRevert,
   scale = 1,
+  onTouchBoard,
 }: {
+  /** Un tocco (dito o Pencil) è iniziato sulla lavagna. */
+  onTouchBoard?: () => void;
   /** Carta: unità del foglio per punto dello schermo (il foglio occupa tutta la larghezza, dec. 117). */
   scale?: number;
   paper?: Paper;
@@ -161,6 +188,8 @@ export function Canvas({
   const [liveShape, setLiveShape] = useState<ShapeItem | null>(null);
   // Spostamento della selezione in corso (unità del foglio): si vede subito, si salva alzando il dito (dec. 182).
   const [moveDelta, setMoveDelta] = useState<Pt | null>(null);
+  // Selezione che si ridimensiona: solo anteprima, si salva al rilascio.
+  const [resizing, setResizing] = useState<{ a: Pt; sx: number; sy: number } | null>(null);
   const [eraser, setEraser] = useState<Pt | null>(null);
   const [measure, setMeasure] = useState<{ at: Pt; cm: number } | null>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
@@ -250,38 +279,62 @@ export function Canvas({
   }, [offset.y, hasPage, badge]);
 
   const selectedBox = union(items.filter((i) => selected.includes(i.id)).map(bounds));
+  // Selezione che si sposta: si mostra al posto nuovo mentre il dito si muove.
+  const moving = moveDelta && (moveDelta.x || moveDelta.y) ? moveDelta : null;
+  const shownBox =
+    selectedBox && moving
+      ? { ...selectedBox, x: selectedBox.x + moving.x, y: selectedBox.y + moving.y }
+      : selectedBox && resizing
+        ? {
+            x: resizing.a.x + (selectedBox.x - resizing.a.x) * resizing.sx,
+            y: resizing.a.y + (selectedBox.y - resizing.a.y) * resizing.sy,
+            w: selectedBox.w * resizing.sx,
+            h: selectedBox.h * resizing.sy,
+          }
+        : selectedBox;
   const strokeTool = tool === 'pen' || tool === 'pencil' || tool === 'highlighter';
 
   // Apple Pencil (dec. 166): scrive solo la penna; dopo averla usata il dito scorre il foglio invece di scrivere.
   const pencilSeen = useRef(false);
+  // Penna sul foglio, o palmo ancora appoggiato dopo il tratto: i tocchi che arrivano al gestore della lavagna non contano (dec. 234).
   const penActive = useRef(false);
-  const penCommitted = useRef(false);
+  const penCommitted = useRef<number | null>(null);
   // Note audio (44 punti) e la loro x: lì la Pencil tocca invece di scrivere.
   const audioHoles = items.flatMap((i) =>
     i.kind === 'audio'
       ? [{ x: i.x * S + tx - 4, y: i.y * S + ty - 4, w: 52, h: 52 }, ...(i.id === activeAudio ? [{ x: i.x * S + tx + 30, y: i.y * S + ty - 18, w: 32, h: 32 }] : [])]
       : [],
   );
+  // x rossa della selezione, sullo schermo.
+  // Spostata in fuori dall'angolo, che ora ha la maniglia per ridimensionare (dec. 235).
+  const xButton = tool === 'select' && shownBox && !rect && !lasso ? { x: (shownBox.x + shownBox.w + 6) * S + tx + 22, y: (shownBox.y - 6) * S + ty - 22 } : null;
+  // Riquadro della selezione con il suo margine: lì stanno le maniglie.
+  const selFrame = shownBox ? { x: shownBox.x - 6, y: shownBox.y - 6, w: shownBox.w + 12, h: shownBox.h + 12 } : null;
+  // Testo, nota o forma in scrittura: la Pencil ci scrive dentro a mano (Scribble) invece di chiuderlo.
+  const editingItem = editingId ? items.find((i) => i.id === editingId) : undefined;
+  const editBox = editingItem ? editRect(editingItem) : null;
+  const holes = [
+    ...audioHoles,
+    ...(xButton ? [{ x: xButton.x - X_HIT, y: xButton.y - X_HIT, w: X_HIT * 2, h: X_HIT * 2 }] : []),
+    ...(editBox ? [{ x: editBox.x * S + tx, y: editBox.y * S + ty, w: editBox.w * S, h: editBox.h * S }] : []),
+  ];
   const pen = usePen({
-    enabled: strokeTool || tool === 'eraser',
-    holes: audioHoles,
-    // Gomma e righello: i punti della Pencil passano al gestore della lavagna (aggancio al bordo, gomma), senza pressione.
-    relay: tool === 'eraser' || ruler !== null,
+    // Con ogni strumento la Pencil passa di qui: è l'unico modo di sapere quale tocco è la penna e quale il palmo (dec. 234).
+    enabled: true,
+    holes,
+    // Fuori dagli strumenti di scrittura (e col righello) i punti della Pencil vanno al gestore della lavagna, senza pressione.
+    relay: !strokeTool || ruler !== null,
+    cursor: tool === 'eraser',
     onRelay: (phase, x, y) => {
-      if (phase === 'start') {
-        gesture.current = newId('g');
-        beginAt({ x, y }, false);
-      } else if (phase === 'move') moveAt({ x, y });
-      else {
-        onRelease(phase === 'end');
-        penActive.current = false;
-      }
+      if (phase === 'start') startGesture({ x, y });
+      else if (phase === 'move') moveAt({ x, y });
+      else onRelease(phase === 'end');
     },
     view: { tx, ty, S },
     onBegin: () => {
       pencilSeen.current = true;
       penActive.current = true;
-      // Il gestore normale può aver già preso lo stesso tocco (tratto o scorrimento): si annulla.
+      // Il gestore normale può aver già preso lo stesso tocco o il palmo (tratto o scorrimento): si annulla.
       // Senza nuovi render se non serve: arriva mentre il gesto della Pencil sta partendo.
       const d = drag.current;
       if (!d) return;
@@ -291,40 +344,66 @@ export function Canvas({
     onUp: () => {
       penActive.current = false;
     },
-    onStroke: (points) => {
-      penActive.current = false;
-      penCommitted.current = true;
+    onStroke: (points, g) => {
+      penCommitted.current = g;
       addStroke(stabilize(points, brush.stabilization));
     },
   });
   useEffect(() => {
-    if (!penCommitted.current) return;
-    penCommitted.current = false;
-    pen.clear();
+    const g = penCommitted.current;
+    if (g === null) return;
+    penCommitted.current = null;
+    pen.clear(g);
   }, [items]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const screen = (e: GestureResponderEvent): Pt => ({ x: e.nativeEvent.pageX - origin.current.x, y: e.nativeEvent.pageY - origin.current.y });
   const toCanvas = (s: Pt): Pt => ({ x: (s.x - tx) / S, y: (s.y - ty) / S });
 
-  /** Gomma da `a` a `b`: si cancella lungo tutto il tratto percorso, non solo nei punti ricevuti, così movimenti veloci non lasciano pezzi. */
-  const eraseAlong = (a: Pt, b: Pt) => {
-    const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / (eraserR * 0.5)));
-    const pts = Array.from({ length: n }, (_, k) => ({ x: a.x + ((b.x - a.x) * (k + 1)) / n, y: a.y + ((b.y - a.y) * (k + 1)) / n }));
-    const hit = (i: BoardItem) => i.kind === 'stroke' && pts.some((q) => hitsStroke(i, q, eraserR));
+  /** Gomma lungo il percorso `path`: si cancella lungo tutto il tratto percorso, non solo nei punti ricevuti, così movimenti veloci non lasciano pezzi. */
+  const eraseAlong = (path: Pt[]) => {
+    const pts: Pt[] = [path[0]];
+    for (let k = 1; k < path.length; k++) {
+      const a = path[k - 1];
+      const b = path[k];
+      const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / (eraserR * 0.5)));
+      for (let j = 1; j <= n; j++) pts.push({ x: a.x + ((b.x - a.x) * j) / n, y: a.y + ((b.y - a.y) * j) / n });
+    }
+    // Prima il riquadro: i tratti lontani dalla gomma non si controllano punto per punto.
+    const xs = pts.map((q) => q.x);
+    const ys = pts.map((q) => q.y);
+    const area = {
+      x: Math.min(...xs) - eraserR,
+      y: Math.min(...ys) - eraserR,
+      w: Math.max(...xs) - Math.min(...xs) + eraserR * 2,
+      h: Math.max(...ys) - Math.min(...ys) + eraserR * 2,
+    };
+    const hit = (i: BoardItem) => i.kind === 'stroke' && intersects(bounds(i), area) && pts.some((q) => hitsStroke(i, q, eraserR));
     if (!itemsRef.current.some(hit)) return;
     if (eraserMode === 'whole') update((prev) => prev.filter((i) => !hit(i)), gesture.current);
-    else
-      update(
-        (prev) =>
-          prev.flatMap<BoardItem>((i) =>
-            i.kind === 'stroke' && hit(i) ? pts.reduce<Stroke[]>((acc, q) => acc.flatMap((s) => eraseStroke(s, q, eraserR, () => newId('s'))), [i]) : [i],
-          ),
-        gesture.current,
-      );
+    else update((prev) => prev.flatMap<BoardItem>((i) => (i.kind === 'stroke' && hit(i) ? eraseStrokeAt(i, pts, eraserR, () => newId('s')) : [i])), gesture.current);
+  };
+
+  // Punti della gomma raccolti e cancellati una volta per fotogramma: la Pencil ne manda fino a 240 al secondo (dec. 234).
+  const erasePending = useRef<Pt[]>([]);
+  const eraseFrame = useRef<number | null>(null);
+  const flushErase = () => {
+    if (eraseFrame.current !== null) cancelAnimationFrame(eraseFrame.current);
+    eraseFrame.current = null;
+    const d = drag.current;
+    const pts = erasePending.current;
+    erasePending.current = [];
+    if (d?.mode !== 'erase' || !pts.length) return;
+    // Con la Pencil il cerchio lo disegna già l'inchiostro dal vivo.
+    if (!penActive.current) setEraser(pts[pts.length - 1]);
+    eraseAlong([d.last, ...pts]);
+    d.last = pts[pts.length - 1];
   };
 
   /** Interrompe il gesto in corso senza aggiungere nulla. */
   const cancelDrag = () => {
+    erasePending.current = [];
+    if (eraseFrame.current !== null) cancelAnimationFrame(eraseFrame.current);
+    eraseFrame.current = null;
     const d = drag.current;
     drag.current = null;
     setLive(null);
@@ -334,6 +413,7 @@ export function Canvas({
     setEraser(null);
     setMeasure(null);
     setMoveDelta(null);
+    setResizing(null);
     if (d && d.mode === 'erase') onRevert(gesture.current);
   };
 
@@ -349,7 +429,14 @@ export function Canvas({
         if (n >= 2) startMulti(e);
       }
     }
-    if (m.max >= 2 && n > 0 && Math.hypot(touches[0].pageX - m.start.x, touches[0].pageY - m.start.y) > TAP_SLOP) m.invalid = true;
+  };
+
+  /** Tocco a più dita: annulla (o ripete) appena si alza il primo dito, senza aspettare gli altri. */
+  const onTouchEnd = (e: GestureResponderEvent) => {
+    const m = multi.current;
+    if (e.nativeEvent.touches.length === 0 || m.max < 2 || m.invalid || penActive.current) return;
+    m.invalid = true;
+    if (Date.now() - m.t0 <= TAP_MAX) (m.max >= 3 ? onRedo : onUndo)();
   };
 
   /** Più dita: un tocco fermo annulla o ripete; trascinando si scorre, avvicinandole si rimpicciolisce (solo effetto). */
@@ -363,7 +450,7 @@ export function Canvas({
   const moveMulti = (e: GestureResponderEvent, d: Extract<Drag, { mode: 'multi' }>) => {
     if (e.nativeEvent.touches.length < 2) return;
     const { c, d: dist } = pinch(e.nativeEvent.touches);
-    if (!d.active && (Math.hypot(c.x - d.c0.x, c.y - d.c0.y) > 10 || Math.abs(dist - d.d0) > 10)) {
+    if (!d.active && (Math.hypot(c.x - d.c0.x, c.y - d.c0.y) > MULTI_SLOP || Math.abs(dist - d.d0) > MULTI_SLOP)) {
       d.active = true;
       multi.current.invalid = true;
     }
@@ -380,18 +467,12 @@ export function Canvas({
   };
 
   const onGrant = (e: GestureResponderEvent) => {
-    // Mentre scrive la Pencil (o appena appoggiata), il palmo e la penna stessa non passano di qui.
+    // Mentre scrive la Pencil (o appena appoggiata, o col palmo ancora giù), il palmo e la penna stessa non passano di qui.
     if (penActive.current || pen.down.value) return;
-    // Un tocco ferma lo scorrimento con inerzia.
-    stopGlide();
-    track.current = [];
     // I livelli sopra il canvas non ricevono tocchi: location è relativa al canvas.
     origin.current = { x: e.nativeEvent.pageX - e.nativeEvent.locationX, y: e.nativeEvent.pageY - e.nativeEvent.locationY };
-    gesture.current = newId('g');
     const fingers = e.nativeEvent.touches.length || 1;
-    multi.current = { t0: Date.now(), max: fingers, start: { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY }, invalid: false };
-    const wasEditing = editingId !== null;
-    if (wasEditing) setEditingId(null);
+    const wasEditing = prepareGesture(fingers, { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY });
     if (fingers >= 2) return startMulti(e);
     const sp = screen(e);
     // Su iPad, o dopo aver usato la Pencil, il dito non scrive e non cancella: scorre il foglio (il righello si sposta ancora col dito).
@@ -402,6 +483,22 @@ export function Canvas({
     beginAt(sp, wasEditing);
   };
 
+  /** Gesto della Pencil passato al gestore della lavagna (punto `sp` dello schermo). */
+  const startGesture = (sp: Pt) => beginAt(sp, prepareGesture(1, { x: sp.x + origin.current.x, y: sp.y + origin.current.y }));
+
+  /** Prepara un nuovo gesto (un passo di annulla); chiude il testo in scrittura e dice se ce n'era uno. */
+  const prepareGesture = (fingers: number, page: Pt) => {
+    onTouchBoard?.();
+    // Un tocco ferma lo scorrimento con inerzia.
+    stopGlide();
+    track.current = [];
+    gesture.current = newId('g');
+    multi.current = { t0: Date.now(), max: fingers, start: page, invalid: false };
+    const wasEditing = editingId !== null;
+    if (wasEditing) setEditingId(null);
+    return wasEditing;
+  };
+
   /** Inizio di un gesto a un dito (o della Pencil passata al gestore) nel punto `sp` dello schermo. */
   const beginAt = (sp: Pt, wasEditing: boolean) => {
     const p = toCanvas(sp);
@@ -409,10 +506,7 @@ export function Canvas({
     // Il righello si sposta (al centro) o si ruota (verso gli estremi) con qualsiasi strumento.
     if (ruler && onRuler(sp, ruler)) {
       const along = (sp.x - ruler.cx) * Math.cos(ruler.angle) + (sp.y - ruler.cy) * Math.sin(ruler.angle);
-      drag.current =
-        Math.abs(along) < 70
-          ? { mode: 'rulerMove', last: sp }
-          : { mode: 'rulerRotate', grab: Math.atan2(sp.y - ruler.cy, sp.x - ruler.cx), startAngle: ruler.angle };
+      drag.current = Math.abs(along) < 70 ? { mode: 'rulerMove', last: sp } : { mode: 'rulerRotate', grab: Math.atan2(sp.y - ruler.cy, sp.x - ruler.cx), startAngle: ruler.angle };
       return;
     }
 
@@ -433,13 +527,37 @@ export function Canvas({
       }
       case 'eraser':
         drag.current = { mode: 'erase', last: p };
-        setEraser(p);
-        eraseAlong(p, p);
+        if (!penActive.current) setEraser(p);
+        eraseAlong([p]);
         break;
       case 'hand':
         drag.current = { mode: 'pan', startPage: { x: sp.x + origin.current.x, y: sp.y + origin.current.y }, t0: { x: tx, y: ty } };
         break;
       case 'select':
+        // La x rossa della selezione la elimina, anche se il tocco arriva qui invece che al bottone.
+        if (xButton && Math.hypot(sp.x - xButton.x, sp.y - xButton.y) <= X_HIT) {
+          deleteSelection();
+          break;
+        }
+        // Maniglie sui bordi: trascinandole la selezione si ingrandisce o si rimpicciolisce (dec. 235).
+        if (selFrame && selectedBox) {
+          const k = HANDLES.findIndex(([u, v]) => Math.hypot(sp.x - ((selFrame.x + selFrame.w * u) * S + tx), sp.y - ((selFrame.y + selFrame.h * v) * S + ty)) <= HANDLE_HIT);
+          if (k >= 0) {
+            const [u, v] = HANDLES[k];
+            drag.current = {
+              mode: 'resize',
+              handle: { x: selFrame.x + selFrame.w * u, y: selFrame.y + selFrame.h * v },
+              anchor: { x: selFrame.x + selFrame.w * (1 - u), y: selFrame.y + selFrame.h * (1 - v) },
+              uniform: u !== 0.5 && v !== 0.5,
+              hx: u !== 0.5,
+              hy: v !== 0.5,
+              orig: itemsRef.current.filter((i) => selected.includes(i.id)),
+              sx: 1,
+              sy: 1,
+            };
+            break;
+          }
+        }
         if (selectedBox && contains(selectedBox, p)) drag.current = { mode: 'move', last: p, total: { x: 0, y: 0 } };
         else if (selectMode === 'lasso') {
           drag.current = { mode: 'lasso', points: [p] };
@@ -488,9 +606,8 @@ export function Canvas({
         break;
       }
       case 'erase':
-        setEraser(p);
-        eraseAlong(d.last, p);
-        d.last = p;
+        erasePending.current.push(p);
+        if (eraseFrame.current === null) eraseFrame.current = requestAnimationFrame(flushErase);
         break;
       case 'pan': {
         const x = d.t0.x + sp.x + origin.current.x - d.startPage.x;
@@ -517,6 +634,23 @@ export function Canvas({
       case 'shape':
         setLiveShape(makeShape(d.start, p));
         break;
+      case 'resize': {
+        const { anchor: a, handle: h } = d;
+        const w = Math.abs(h.x - a.x);
+        const ht = Math.abs(h.y - a.y);
+        let sx = d.hx ? (p.x - a.x) / (h.x - a.x) : 1;
+        let sy = d.hy ? (p.y - a.y) / (h.y - a.y) : 1;
+        // Agli angoli si mantengono le proporzioni: conta quanto ci si è spostati lungo la diagonale.
+        if (d.uniform) sx = sy = ((p.x - a.x) * (h.x - a.x) + (p.y - a.y) * (h.y - a.y)) / ((h.x - a.x) ** 2 + (h.y - a.y) ** 2);
+        // Il minimo vale solo sul lato che si trascina: dai lati l'altro asse resta com'è.
+        if (d.hx) sx = Math.max(sx, MIN_SIDE / Math.max(w, 1));
+        if (d.hy) sy = Math.max(sy, MIN_SIDE / Math.max(ht, 1));
+        if (d.uniform) sx = sy = Math.max(sx, sy);
+        d.sx = sx;
+        d.sy = sy;
+        setResizing({ a, sx, sy });
+        break;
+      }
       case 'rulerMove':
         if (!ruler) return;
         setRuler({ ...ruler, cx: ruler.cx + sp.x - d.last.x, cy: ruler.cy + sp.y - d.last.y });
@@ -544,7 +678,7 @@ export function Canvas({
   });
 
   const addStroke = (points: Pt[]) => {
-    const stroke: Stroke = { kind: 'stroke', id: newId('s'), tool: tool as StrokeTool, color: brush.color, width: brush.width, style: brush.style, points };
+    const stroke: Stroke = { kind: 'stroke', id: newId('s'), tool: tool as StrokeTool, color: brush.color, width: brush.width * ink.writeScale, style: brush.style, points };
     update((prev) => [...prev, stroke]);
   };
 
@@ -557,16 +691,18 @@ export function Canvas({
       if (fingersUp && !m.invalid && Date.now() - m.t0 <= TAP_MAX) (m.max >= 3 ? onRedo : onUndo)();
       return;
     }
+    flushErase();
     const d = drag.current;
-    drag.current = null;
     if (!d) return;
+    // Gesto interrotto (es. preso dalla Pencil mentre il palmo era giù): non si aggiunge nulla; la gomma tiene quel che ha cancellato.
+    if (!fingersUp && d.mode !== 'erase') return cancelDrag();
+    drag.current = null;
     switch (d.mode) {
       case 'pan':
         if (fingersUp) glide();
         break;
       case 'draw':
-        // Tratto interrotto (es. preso dalla Pencil): non si salva.
-        if (fingersUp) addStroke(stabilize(d.points, brush.stabilization));
+        addStroke(stabilize(d.points, brush.stabilization));
         setLive(null);
         break;
       case 'drawRuler':
@@ -581,6 +717,13 @@ export function Canvas({
         const { x: mx, y: my } = d.total;
         setMoveDelta(null);
         if (mx || my) update((prev) => prev.map((i) => (selected.includes(i.id) ? moveItem(i, mx, my) : i)), gesture.current);
+        break;
+      }
+      case 'resize': {
+        setResizing(null);
+        if (d.sx === 1 && d.sy === 1) break;
+        const scaled = new Map(d.orig.map((i) => [i.id, scaleItem(i, d.anchor, d.sx, d.sy)]));
+        update((prev) => prev.map((i) => scaled.get(i.id) ?? i), gesture.current);
         break;
       }
       case 'rect': {
@@ -641,17 +784,23 @@ export function Canvas({
 
   // Selezione che si sposta: testi, forme, immagini e note si mostrano al posto nuovo (spostarli costa poco);
   // i tratti restano com'erano e il loro livello viene solo traslato, così il contenuto segue il dito in tempo reale.
-  const moving = moveDelta && (moveDelta.x || moveDelta.y) ? moveDelta : null;
-  const isMoving = (i: BoardItem) => !!moving && selected.includes(i.id);
-  const shown = moving ? items.map((i) => (i.kind !== 'stroke' && isMoving(i) ? moveItem(i, moving.x, moving.y) : i)) : items;
+  // Ridimensionando vale lo stesso: gli altri elementi si mostrano già scalati, i tratti restano e il loro livello viene scalato.
+  const xf = moving
+    ? { ax: 0, ay: 0, sx: 1, sy: 1, dx: moving.x, dy: moving.y }
+    : resizing
+      ? { ax: resizing.a.x, ay: resizing.a.y, sx: resizing.sx, sy: resizing.sy, dx: 0, dy: 0 }
+      : null;
+  const isMoving = (i: BoardItem) => !!xf && selected.includes(i.id);
+  const shown = xf
+    ? items.map((i) => (i.kind !== 'stroke' && isMoving(i) ? (moving ? moveItem(i, moving.x, moving.y) : scaleItem(i, { x: xf.ax, y: xf.ay }, xf.sx, xf.sy)) : i))
+    : items;
   const highlights = items.filter((i): i is Stroke => i.kind === 'stroke' && i.tool === 'highlighter' && !isMoving(i));
   const movingHighlights = items.filter((i): i is Stroke => i.kind === 'stroke' && i.tool === 'highlighter' && isMoving(i));
   const inks = items.filter((i): i is Stroke => i.kind === 'stroke' && i.tool !== 'highlighter' && !isMoving(i));
   const movingInks = items.filter((i): i is Stroke => i.kind === 'stroke' && i.tool !== 'highlighter' && isMoving(i));
   const shapes = shown.filter((i): i is ShapeItem => i.kind === 'shape');
-  const shownBox = selectedBox && moving ? { ...selectedBox, x: selectedBox.x + moving.x, y: selectedBox.y + moving.y } : selectedBox;
   const liveStroke: Stroke | null =
-    live && strokeTool ? { kind: 'stroke', id: 'live', tool: tool as StrokeTool, color: brush.color, width: brush.width, style: brush.style, points: live } : null;
+    live && strokeTool ? { kind: 'stroke', id: 'live', tool: tool as StrokeTool, color: brush.color, width: brush.width * ink.writeScale, style: brush.style, points: live } : null;
   const translate = `translate(${tx} ${ty}) scale(${S})`;
   // Fogli: quelli scritti, e quanti servono per arrivare in fondo allo schermo mentre si scende (dec. 117).
   const pages = paper && page ? Math.max(pageCount(paper, items), Math.ceil((box.h - ty) / S / page.h)) : 0;
@@ -677,6 +826,7 @@ export function Canvas({
       onResponderGrant={onGrant}
       onResponderStart={trackTouches}
       onResponderMove={onMove}
+      onResponderEnd={onTouchEnd}
       onResponderRelease={() => !penActive.current && onRelease(true)}
       onResponderTerminate={() => !penActive.current && onRelease(false)}
     >
@@ -689,14 +839,16 @@ export function Canvas({
               {visiblePages.map((k) => (
                 <G key={k}>
                   <PaperPattern template={paper.template} gap={paper.gap} dark={paper.dark} x={0} y={k * page.h} w={page.w} h={page.h} />
-                  {k > 0 && <Line x1={0} y1={k * page.h} x2={page.w} y2={k * page.h} stroke={paper.dark ? paperLines.dark : paperLines.light} strokeWidth={2} strokeDasharray="8 6" />}
+                  {k > 0 && (
+                    <Line x1={0} y1={k * page.h} x2={page.w} y2={k * page.h} stroke={paper.dark ? paperLines.dark : paperLines.light} strokeWidth={2} strokeDasharray="8 6" />
+                  )}
                 </G>
               ))}
             </>
           )}
           <StrokeLayer strokes={highlights} />
-          {moving && movingHighlights.length > 0 && (
-            <G transform={`translate(${moving.x} ${moving.y})`}>
+          {xf && movingHighlights.length > 0 && (
+            <G transform={`translate(${xf.ax + xf.dx} ${xf.ay + xf.dy}) scale(${xf.sx} ${xf.sy}) translate(${-xf.ax} ${-xf.ay})`}>
               <StrokeLayer strokes={movingHighlights} />
             </G>
           )}
@@ -719,10 +871,29 @@ export function Canvas({
             <View
               key={i.id}
               pointerEvents={editing ? 'auto' : 'none'}
-              style={{ position: 'absolute', left: r.x * S + tx, top: r.y * S + ty, width: r.w, height: r.h, alignItems: 'center', justifyContent: 'center', padding: 8, ...scaled }}
+              style={{
+                position: 'absolute',
+                left: r.x * S + tx,
+                top: r.y * S + ty,
+                width: r.w,
+                height: r.h,
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: 8,
+                ...scaled,
+              }}
             >
               {editing ? (
-                <TextInput ref={editRef} autoFocus multiline value={i.text} onChangeText={(v) => setText(i.id, v)} onBlur={finishEditing} placeholder={t.whiteboard.textPlaceholder} style={[style, { alignSelf: 'stretch' }]} />
+                <TextInput
+                  ref={editRef}
+                  autoFocus
+                  multiline
+                  value={i.text}
+                  onChangeText={(v) => setText(i.id, v)}
+                  onBlur={finishEditing}
+                  placeholder={t.whiteboard.textPlaceholder}
+                  style={[style, { alignSelf: 'stretch' }]}
+                />
               ) : (
                 <Text style={style}>{i.text}</Text>
               )}
@@ -730,8 +901,7 @@ export function Canvas({
           );
         }
         const pos = { position: 'absolute' as const, left: i.x * S + tx, top: i.y * S + ty, ...scaled };
-        if (i.kind === 'image')
-          return <Image key={i.id} pointerEvents="none" source={{ uri: i.uri }} style={[pos, { width: i.w, height: i.h, borderRadius: 10 }]} />;
+        if (i.kind === 'image') return <Image key={i.id} pointerEvents="none" source={{ uri: i.uri }} style={[pos, { width: i.w, height: i.h, borderRadius: 10 }]} />;
         if (i.kind === 'sticker')
           return (
             <Text key={i.id} pointerEvents="none" style={[pos, { fontSize: i.size, lineHeight: i.size * 1.2 }]}>
@@ -743,7 +913,10 @@ export function Canvas({
             <View
               key={i.id}
               pointerEvents={editing ? 'auto' : 'none'}
-              style={[pos, { width: i.w, minHeight: i.w * 0.8, padding: 10, borderRadius: 6, backgroundColor: ink.sticky, transform: [...scaled.transform, { rotate: '-1.5deg' }] }]}
+              style={[
+                pos,
+                { width: i.w, minHeight: i.w * 0.8, padding: 10, borderRadius: 6, backgroundColor: ink.sticky, transform: [...scaled.transform, { rotate: '-1.5deg' }] },
+              ]}
             >
               {editing ? (
                 <TextInput
@@ -764,7 +937,17 @@ export function Canvas({
           );
         const textStyle = { fontSize: textMetrics.size, lineHeight: textMetrics.lineHeight, color: i.color, padding: 0, minWidth: 40 };
         return editing ? (
-          <TextInput key={i.id} ref={editRef} autoFocus multiline value={i.text} onChangeText={(v) => setText(i.id, v)} onBlur={finishEditing} placeholder={t.whiteboard.textPlaceholder} style={[pos, textStyle]} />
+          <TextInput
+            key={i.id}
+            ref={editRef}
+            autoFocus
+            multiline
+            value={i.text}
+            onChangeText={(v) => setText(i.id, v)}
+            onBlur={finishEditing}
+            placeholder={t.whiteboard.textPlaceholder}
+            style={[pos, textStyle, { minWidth: EDIT_MIN_W, minHeight: EDIT_MIN_H, textAlignVertical: 'top' }]}
+          />
         ) : (
           <Text key={i.id} pointerEvents="none" style={[pos, textStyle]}>
             {i.text}
@@ -776,8 +959,13 @@ export function Canvas({
         strokes={inks}
         live={liveStroke && liveStroke.tool !== 'highlighter' ? liveStroke : null}
         view={{ tx, ty, S }}
-        moving={moving && movingInks.length ? { strokes: movingInks, dx: moving.x, dy: moving.y } : null}
-        pen={pen.pts ? { pts: pen.pts, tool: tool as StrokeTool, color: brush.color, width: brush.width, style: brush.style } : null}
+        moving={xf && movingInks.length ? { strokes: movingInks, ...xf } : null}
+        cursor={pen.at && tool === 'eraser' ? { at: pen.at, r: ERASER_RADIUS, color: 'rgba(128,128,128,0.8)', fill: 'rgba(128,128,128,0.15)' } : null}
+        pen={
+          pen.pts && pen.pending && strokeTool
+            ? { pts: pen.pts, pending: pen.pending, tool: tool as StrokeTool, color: brush.color, width: brush.width * ink.writeScale, style: brush.style }
+            : null
+        }
       />
 
       <Svg pointerEvents="none" width={box.w} height={box.h} style={fill}>
@@ -797,6 +985,22 @@ export function Canvas({
               strokeDasharray="6 4"
             />
           )}
+          {tool === 'select' &&
+            selFrame &&
+            !moving &&
+            !rect &&
+            !lasso &&
+            HANDLES.map(([u, v]) => (
+              <Circle
+                key={`${u}-${v}`}
+                cx={selFrame.x + selFrame.w * u}
+                cy={selFrame.y + selFrame.h * v}
+                r={HANDLE_R / S}
+                fill="#FFFFFF"
+                stroke={ink.selection}
+                strokeWidth={1.5 / S}
+              />
+            ))}
           {eraser && <Circle cx={eraser.x} cy={eraser.y} r={eraserR} fill="rgba(128,128,128,0.15)" stroke="rgba(128,128,128,0.8)" strokeWidth={1 / S} />}
           {measure && (
             <SvgText x={measure.at.x + 10} y={measure.at.y - 10} fontSize={13} fontWeight="600" fill={ink.selection}>
@@ -851,7 +1055,17 @@ export function Canvas({
                 hitSlop={8}
                 accessibilityRole="button"
                 accessibilityLabel={t.whiteboard.audio.remove}
-                style={{ position: 'absolute', left: 34, top: -14, width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.danger }}
+                style={{
+                  position: 'absolute',
+                  left: 34,
+                  top: -14,
+                  width: 24,
+                  height: 24,
+                  borderRadius: 12,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backgroundColor: colors.danger,
+                }}
               >
                 <Icon name="close" size={15} color="#FFFFFF" />
               </Pressable>
@@ -860,7 +1074,7 @@ export function Canvas({
         ) : null,
       )}
 
-      {tool === 'select' && shownBox && !rect && !lasso && (
+      {xButton && (
         <Pressable
           onPress={deleteSelection}
           // La lavagna sotto non deve prendersi il tocco se il dito o la Pencil si muove appena (dec. 179).
@@ -870,8 +1084,8 @@ export function Canvas({
           accessibilityLabel={t.whiteboard.deleteSelection}
           style={{
             position: 'absolute',
-            left: (shownBox.x + shownBox.w + 6) * S + tx - 14,
-            top: (shownBox.y - 6) * S + ty - 14,
+            left: xButton.x - 14,
+            top: xButton.y - 14,
             width: 28,
             height: 28,
             borderRadius: 14,
@@ -913,6 +1127,14 @@ export function Canvas({
 }
 
 const fill = { position: 'absolute' as const, left: 0, top: 0, right: 0, bottom: 0 };
+
+/** Riquadro (unità del foglio) del campo in scrittura: il testo ha un campo più grande di quel che contiene. */
+function editRect(i: BoardItem): Rect {
+  const b = bounds(i);
+  if (i.kind === 'shape') return rectFrom({ x: i.x, y: i.y }, { x: i.x + i.w, y: i.y + i.h });
+  if (i.kind === 'text') return { x: i.x, y: i.y, w: Math.max(EDIT_MIN_W, b.w), h: Math.max(EDIT_MIN_H, b.h) };
+  return b;
+}
 
 /** Righello: tacche in mm e cm su entrambi i bordi, angolo al centro. */
 function RulerSvg({ r, dark }: { r: Ruler; dark: boolean }) {

@@ -266,6 +266,8 @@ export const ink = {
     extra: ['#7FD4FF', '#FFB86B', '#C9A2FF', '#FF7A7A'],
   },
   widths: { pen: [2, 4, 7], pencil: [1.5, 3, 5], highlighter: [12, 18, 26] },
+  /** Spessore scritto sul foglio rispetto a quello scelto nel menu (le scelte del menu restano le stesse). */
+  writeScale: 0.6,
   /** Opacità dell'evidenziatore: lascia leggere ciò che sta sotto. */
   highlighterOpacity: 0.4,
   pencilOpacity: 0.85,

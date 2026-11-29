@@ -131,9 +131,14 @@ const TEXT_SIZE = 18;
 export const textMetrics = { size: TEXT_SIZE, lineHeight: 24 };
 
 /** Riquadro occupato da un elemento, in coordinate della lavagna. */
+// I tratti non cambiano mai (ogni modifica ne crea uno nuovo): il loro riquadro si calcola una volta sola.
+const strokeBoxes = new WeakMap<Stroke, Rect>();
+
 export function bounds(item: BoardItem): Rect {
   switch (item.kind) {
     case 'stroke': {
+      const cached = strokeBoxes.get(item);
+      if (cached) return cached;
       let minX = Infinity;
       let minY = Infinity;
       let maxX = -Infinity;
@@ -145,7 +150,9 @@ export function bounds(item: BoardItem): Rect {
         maxY = Math.max(maxY, p.y);
       }
       const h = item.width / 2;
-      return { x: minX - h, y: minY - h, w: maxX - minX + item.width, h: maxY - minY + item.width };
+      const box = { x: minX - h, y: minY - h, w: maxX - minX + item.width, h: maxY - minY + item.width };
+      strokeBoxes.set(item, box);
+      return box;
     }
     case 'text': {
       const lines = item.text.split('\n');
@@ -205,6 +212,25 @@ export function hitsStroke(s: Stroke, p: Pt, radius: number) {
   return false;
 }
 
+/** Ingrandisce o rimpicciolisce un elemento rispetto al punto fisso `o` (fattori `sx`, `sy`, sempre positivi). I testi si spostano soltanto. */
+export function scaleItem(item: BoardItem, o: Pt, sx: number, sy: number): BoardItem {
+  const fx = (x: number) => o.x + (x - o.x) * sx;
+  const fy = (y: number) => o.y + (y - o.y) * sy;
+  switch (item.kind) {
+    case 'stroke':
+      return { ...item, width: Math.max(0.5, item.width * Math.sqrt(sx * sy)), points: item.points.map((p) => ({ ...p, x: fx(p.x), y: fy(p.y) })) };
+    case 'shape':
+    case 'image':
+      return { ...item, x: fx(item.x), y: fy(item.y), w: item.w * sx, h: item.h * sy };
+    case 'note':
+      return { ...item, x: fx(item.x), y: fy(item.y), w: Math.max(60, item.w * sx) };
+    case 'sticker':
+      return { ...item, x: fx(item.x), y: fy(item.y), size: Math.max(12, item.size * Math.sqrt(sx * sy)) };
+    default:
+      return { ...item, x: fx(item.x), y: fy(item.y) };
+  }
+}
+
 export function moveItem(item: BoardItem, dx: number, dy: number): BoardItem {
   if (item.kind === 'stroke') return { ...item, points: item.points.map((p) => ({ ...p, x: p.x + dx, y: p.y + dy })) };
   return { ...item, x: item.x + dx, y: item.y + dy };
@@ -235,6 +261,23 @@ export function eraseStroke(s: Stroke, p: Pt, radius: number, makeId: () => stri
   let run: Pt[] = [];
   for (const q of densify(s.points, 2)) {
     if (Math.hypot(q.x - p.x, q.y - p.y) <= r) {
+      if (run.length > 1) pieces.push(run);
+      run = [];
+    } else run.push(q);
+  }
+  if (run.length > 1) pieces.push(run);
+  return pieces.map((points, i) => ({ ...s, id: i === 0 ? s.id : makeId(), points }));
+}
+
+/** Gomma lungo un percorso: toglie in una sola passata le parti del tratto vicine a uno qualsiasi dei punti `pts`. */
+export function eraseStrokeAt(s: Stroke, pts: Pt[], radius: number, makeId: () => string): Stroke[] {
+  const r = radius + s.width / 2;
+  const near = pts.filter((p) => s.points.length === 1 || hitsStroke(s, p, radius));
+  if (!near.length) return [s];
+  const pieces: Pt[][] = [];
+  let run: Pt[] = [];
+  for (const q of densify(s.points, 2)) {
+    if (near.some((p) => Math.hypot(q.x - p.x, q.y - p.y) <= r)) {
       if (run.length > 1) pieces.push(run);
       run = [];
     } else run.push(q);
@@ -279,9 +322,18 @@ export function shapePoints(shape: ShapeKind, r: Rect): Pt[] {
     });
   switch (shape) {
     case 'triangle':
-      return [{ x: cx, y: r.y }, { x: r.x + r.w, y: r.y + r.h }, { x: r.x, y: r.y + r.h }];
+      return [
+        { x: cx, y: r.y },
+        { x: r.x + r.w, y: r.y + r.h },
+        { x: r.x, y: r.y + r.h },
+      ];
     case 'rhombus':
-      return [{ x: cx, y: r.y }, { x: r.x + r.w, y: cy }, { x: cx, y: r.y + r.h }, { x: r.x, y: cy }];
+      return [
+        { x: cx, y: r.y },
+        { x: r.x + r.w, y: cy },
+        { x: cx, y: r.y + r.h },
+        { x: r.x, y: cy },
+      ];
     case 'hexagon':
       return regular(6, 0);
     case 'octagon':

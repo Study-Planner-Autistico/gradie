@@ -1,31 +1,42 @@
-import { Canvas as SkiaCanvas, DashPathEffect, Group, Path, Skia } from '@shopify/react-native-skia';
+import { Circle, Canvas as SkiaCanvas, DashPathEffect, Group, Path, Skia } from '@shopify/react-native-skia';
 import { memo, useCallback, useEffect, useRef, type ReactNode } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { GestureDetector, GestureStateManager, PointerType, usePanGesture } from 'react-native-gesture-handler';
 import { useDerivedValue, useSharedValue, type SharedValue } from 'react-native-reanimated';
-import { scheduleOnRN } from 'react-native-worklets';
+import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 import type { Pt, Stroke } from '../../state/whiteboard';
 import { dashArray, strokeGeometry } from './geometry';
 import { strokeOpacity } from './StrokeSvg';
 
 /** Trasformazione della lavagna: punto del foglio → schermo = (p * S) + (tx, ty). */
+/** Tratti in anteprima: scalati attorno a (ax, ay) e poi traslati di (dx, dy). */
+export type MovingInk = { strokes: Stroke[]; ax: number; ay: number; sx: number; sy: number; dx: number; dy: number };
 export type InkView = { tx: number; ty: number; S: number };
-export type LivePen = { pts: SharedValue<number[]> } & Pick<Stroke, 'tool' | 'color' | 'width' | 'style'>;
+export type LivePen = { pts: SharedValue<number[]>; pending: SharedValue<{ g: number; pts: number[] }[]> } & Pick<Stroke, 'tool' | 'color' | 'width' | 'style'>;
+/** Cerchio della gomma che segue la Pencil: centro sullo schermo (x < 0 = nascosto) e raggio. */
+export type PenCursor = { at: SharedValue<{ x: number; y: number }>; r: number; color: string; fill: string };
 
 const STYLUS = PointerType.STYLUS;
 
 /**
  * Apple Pencil (dec. 166): il tratto si disegna sul thread dell'interfaccia, senza passare da React,
  * con la pressione. Il dito non passa di qui e resta al gestore di tocchi della lavagna.
+ * Si segue un solo tocco, quello della penna: il palmo appoggiato prima o durante il tratto non lo sposta né lo interrompe (dec. 234).
  * `pts`: punti del tratto in corso, piatti (x, y, pressione) in unità del foglio.
  */
 export type RelayPhase = 'start' | 'move' | 'end' | 'cancel';
 /** Rettangolo sullo schermo, relativo alla lavagna. */
 export type Hole = { x: number; y: number; w: number; h: number };
+/** Tratti finiti che la lavagna non mostra ancora: restano disegnati qui finché React non li ha sulla lavagna. */
+type Pending = { g: number; pts: number[] }[];
+
+const PAD = Platform.OS === 'ios' && Platform.isPad;
+const NONE = -1;
 
 export function usePen({
   enabled,
   relay,
+  cursor = false,
   view,
   onBegin,
   onUp,
@@ -34,31 +45,43 @@ export function usePen({
   holes = [],
 }: {
   enabled: boolean;
-  /** Zone in cui la Pencil non scrive ma tocca (note audio e loro x, dec. 178). */
+  /** Zone in cui la Pencil non scrive ma tocca (note audio e loro x, x della selezione, testo in scrittura). */
   holes?: Hole[];
-  /** I punti della Pencil vanno al gestore della lavagna invece che all'inchiostro dal vivo (gomma, righello). */
+  /** I punti della Pencil vanno al gestore della lavagna invece che all'inchiostro dal vivo (gomma, righello, testo, forme, selezione). */
   relay: boolean;
+  /** Cerchio della gomma che segue la penna sul thread dell'interfaccia, senza aspettare React. */
+  cursor?: boolean;
   view: InkView;
   /** La Pencil ha toccato il foglio: arriva subito, prima di qualsiasi movimento. */
   onBegin: () => void;
-  /** La Pencil si è alzata (anche dopo un tocco senza movimento). */
+  /** Tutte le dita e la penna si sono alzate: fino ad allora i tocchi sulla lavagna sono del palmo e non contano. */
   onUp: () => void;
-  onStroke: (pts: Pt[]) => void;
+  /** Tratto finito; `gen` va ripassato a `clear` quando il tratto è sulla lavagna. */
+  onStroke: (pts: Pt[], gen: number) => void;
   /** Coordinate sullo schermo, relative alla lavagna. */
   onRelay: (phase: RelayPhase, x: number, y: number) => void;
 }) {
   const pts = useSharedValue<number[]>([]);
+  const pending = useSharedValue<Pending>([]);
   const relayOn = useSharedValue(relay);
+  const cursorOn = useSharedValue(cursor);
   // La Pencil è appoggiata: scritto all'istante sul thread dell'interfaccia, il gestore della lavagna lo legge
   // prima di prendere lo stesso tocco per uno scorrimento (il foglio si spostava un po' all'inizio).
   const down = useSharedValue(false);
-  // Punto d'appoggio della penna: il gesto si attiva al primo movimento e senza questo l'inizio del tratto mancherebbe.
-  const downAt = useSharedValue({ x: 0, y: 0 });
+  // Tocco della penna (id) e tocchi sicuramente di dita (appoggiati da soli): gli altri tocchi non spostano il tratto.
+  const penId = useSharedValue(NONE);
+  const fingers = useSharedValue<number[]>([]);
+  // Tratto in corso: numero progressivo, così pulire il tratto dal vivo non tocca quello successivo già iniziato.
+  const gen = useSharedValue(0);
+  const pressure = useSharedValue(0.5);
+  // Cerchio della gomma in coordinate dello schermo; x < 0 = nascosto.
+  const at = useSharedValue({ x: -1, y: -1 });
   useEffect(() => {
     relayOn.value = relay;
-  }, [relayOn, relay]);
+    cursorOn.value = cursor;
+  }, [relayOn, relay, cursorOn, cursor]);
   const holesV = useSharedValue<Hole[]>(holes);
-  const holesKey = holes.map((h) => `${Math.round(h.x)},${Math.round(h.y)},${h.w},${h.h}`).join(';');
+  const holesKey = holes.map((h) => `${Math.round(h.x)},${Math.round(h.y)},${Math.round(h.w)},${Math.round(h.h)}`).join(';');
   useEffect(() => {
     holesV.value = holes;
   }, [holesV, holesKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -73,88 +96,141 @@ export function usePen({
   const begin = useCallback(() => cb.current.onBegin(), []);
   const up = useCallback(() => cb.current.onUp(), []);
   const pass = useCallback((phase: RelayPhase, x: number, y: number) => cb.current.onRelay(phase, x, y), []);
-  const finish = useCallback((flat: number[]) => {
+  const finish = useCallback((flat: number[], g: number) => {
     const out: Pt[] = [];
     for (let i = 0; i < flat.length; i += 3) out.push({ x: flat[i], y: flat[i + 1], p: flat[i + 2] });
-    cb.current.onStroke(out);
+    cb.current.onStroke(out, g);
   }, []);
+
+  /** Aggiunge un punto della penna (coordinate dello schermo). */
+  const addPoint = (x: number, y: number) => {
+    'worklet';
+    if (relayOn.value) {
+      if (cursorOn.value) at.value = { x, y };
+      scheduleOnRN(pass, 'move', x, y);
+      return;
+    }
+    const { tx, ty, S } = v.value;
+    const cx = (x - tx) / S;
+    const cy = (y - ty) / S;
+    const p = pressure.value;
+    pts.modify((a) => {
+      'worklet';
+      const n = a.length;
+      if (n >= 3 && Math.hypot(cx - a[n - 3], cy - a[n - 2]) < 0.5) return a;
+      a.push(cx, cy, p);
+      return a;
+    });
+  };
+
+  /** Fine del tratto della penna (alzata o interrotta); si chiama più volte senza effetti. */
+  const endPen = (canceled: boolean) => {
+    'worklet';
+    if (penId.value === NONE) return;
+    penId.value = NONE;
+    down.value = false;
+    at.value = { x: -1, y: -1 };
+    const a = pts.value;
+    pts.value = [];
+    if (relayOn.value) {
+      scheduleOnRN(pass, canceled ? 'cancel' : 'end', 0, 0);
+      return;
+    }
+    if (canceled || a.length === 0) return;
+    // Il tratto finito resta visibile qui finché la lavagna non lo mostra: niente buchi tra un tratto e l'altro.
+    pending.value = [...pending.value, { g: gen.value, pts: a }];
+    scheduleOnRN(finish, a.slice(), gen.value);
+  };
 
   const pan = usePanGesture({
     enabled,
     manualActivation: true,
-    maxPointers: 1,
     shouldCancelWhenOutside: false,
-    // Solo la Pencil attiva il gesto; il dito lo fa fallire e passa ai tocchi normali.
+    // Solo la Pencil attiva il gesto. Sul telefono il dito lo fa fallire subito e passa ai tocchi normali;
+    // su iPad il gesto aspetta, perché il palmo può appoggiarsi prima della penna (dec. 234).
     onTouchesDown: (e) => {
       'worklet';
-      // Si decide al primo tocco; il palmo appoggiato dopo non interrompe la penna.
-      if (e.numberOfTouches !== 1) return;
-      const t0 = e.allTouches[0];
-      const inHole = holesV.value.some((h) => t0.x >= h.x && t0.x <= h.x + h.w && t0.y >= h.y && t0.y <= h.y + h.h);
-      if (e.pointerType === STYLUS && !inHole) {
-        down.value = true;
-        downAt.value = { x: e.allTouches[0].x, y: e.allTouches[0].y };
-        GestureStateManager.activate(e.handlerTag);
-      } else GestureStateManager.fail(e.handlerTag);
-    },
-    // All'appoggio il gesto può non essere ancora pronto per attivarsi: si riprova al primo movimento.
-    onTouchesMove: (e) => {
-      'worklet';
-      if (down.value) GestureStateManager.activate(e.handlerTag);
-    },
-    onActivate: (e) => {
-      'worklet';
-      scheduleOnRN(begin);
-      if (relayOn.value) {
-        scheduleOnRN(pass, 'start', downAt.value.x, downAt.value.y);
-        scheduleOnRN(pass, 'move', e.x, e.y);
+      // Penna già sul foglio: ogni altro tocco è il palmo (o un dito) e non conta.
+      if (penId.value !== NONE) return;
+      if (e.pointerType !== STYLUS) {
+        // Da solo sul foglio è di certo un dito; con altri tocchi il tipo letto non è sicuro.
+        if (e.numberOfTouches === 1) fingers.value = [...fingers.value, ...e.changedTouches.map((t) => t.id)];
+        if (!PAD) GestureStateManager.fail(e.handlerTag);
         return;
       }
-      const { tx, ty, S } = v.value;
-      const p = e.stylusData?.pressure ?? 0.5;
-      const { x: x0, y: y0 } = downAt.value;
-      const a = [(x0 - tx) / S, (y0 - ty) / S, p];
-      if (Math.hypot(e.x - x0, e.y - y0) >= 0.5) a.push((e.x - tx) / S, (e.y - ty) / S, p);
-      pts.value = a;
+      // La penna è tra i tocchi: è quello appena appoggiato che non è un dito.
+      const known = fingers.value;
+      const free = e.allTouches.filter((t) => !known.includes(t.id));
+      const fresh = free.filter((t) => e.changedTouches.some((c) => c.id === t.id));
+      const t0 = fresh.length ? fresh[fresh.length - 1] : free.length ? free[0] : e.changedTouches[0];
+      if (!t0) return;
+      down.value = true;
+      // Sopra note audio, x e testo in scrittura la penna tocca: il gesto resta fermo e il tocco va a loro.
+      if (holesV.value.some((h) => t0.x >= h.x && t0.x <= h.x + h.w && t0.y >= h.y && t0.y <= h.y + h.h)) return;
+      penId.value = t0.id;
+      gen.value += 1;
+      scheduleOnRN(begin);
+      if (relayOn.value) {
+        if (cursorOn.value) at.value = { x: t0.x, y: t0.y };
+        scheduleOnRN(pass, 'start', t0.x, t0.y);
+      } else {
+        const { tx, ty, S } = v.value;
+        pts.value = [(t0.x - tx) / S, (t0.y - ty) / S, pressure.value];
+      }
+      GestureStateManager.activate(e.handlerTag);
+    },
+    // Si segue solo il tocco della penna: il palmo non sposta il tratto.
+    onTouchesMove: (e) => {
+      'worklet';
+      if (penId.value === NONE) return;
+      // All'appoggio il gesto può non essere ancora pronto per attivarsi: si riprova al movimento.
+      GestureStateManager.activate(e.handlerTag);
+      const t = e.allTouches.find((x) => x.id === penId.value);
+      if (t) addPoint(t.x, t.y);
+    },
+    // La penna alzata chiude il tratto subito, anche se il palmo resta appoggiato.
+    onTouchesUp: (e) => {
+      'worklet';
+      if (penId.value === NONE) return;
+      const t = e.changedTouches.find((x) => x.id === penId.value);
+      if (!t) return;
+      addPoint(t.x, t.y);
+      endPen(false);
+    },
+    onTouchesCancel: (e) => {
+      'worklet';
+      if (e.changedTouches.some((x) => x.id === penId.value)) endPen(true);
     },
     onUpdate: (e) => {
       'worklet';
-      if (relayOn.value) {
-        scheduleOnRN(pass, 'move', e.x, e.y);
-        return;
-      }
-      const { tx, ty, S } = v.value;
-      const x = (e.x - tx) / S;
-      const y = (e.y - ty) / S;
-      const p = e.stylusData?.pressure ?? 0.5;
-      pts.modify((a) => {
-        'worklet';
-        const n = a.length;
-        if (n >= 3 && Math.hypot(x - a[n - 3], y - a[n - 2]) < 0.5) return a;
-        a.push(x, y, p);
-        return a;
-      });
+      if (e.stylusData) pressure.value = e.stylusData.pressure;
     },
     onDeactivate: (e) => {
       'worklet';
-      if (relayOn.value) scheduleOnRN(pass, e.canceled ? 'cancel' : 'end', 0, 0);
-      else if (e.canceled) pts.value = [];
-      else scheduleOnRN(finish, pts.value.slice());
+      endPen(e.canceled);
     },
     // Sempre, anche se il gesto è stato interrotto: la lavagna non deve restare bloccata.
-    onFinalize: () => {
+    onFinalize: (e) => {
       'worklet';
+      endPen(e.canceled);
       down.value = false;
+      fingers.value = [];
+      pressure.value = 0.5;
       scheduleOnRN(up);
     },
   });
 
   return {
     pts,
+    pending,
+    at,
     down,
-    /** Toglie il tratto dal vivo: si chiama dopo che quello salvato è sulla lavagna, così non sparisce per un fotogramma. */
-    clear: () => {
-      pts.value = [];
+    /** Toglie il tratto `g` (e quelli prima) dall'inchiostro dal vivo: si chiama quando è sulla lavagna, così non sparisce per un fotogramma. */
+    clear: (g: number) => {
+      scheduleOnUI(() => {
+        'worklet';
+        if (pending.value.some((x) => x.g <= g)) pending.value = pending.value.filter((x) => x.g > g);
+      });
     },
     wrap: (children: ReactNode) => <GestureDetector gesture={pan}>{children}</GestureDetector>,
   };
@@ -166,14 +242,16 @@ export function InkCanvas({
   live,
   view,
   pen,
+  cursor = null,
   moving = null,
 }: {
   strokes: Stroke[];
   live: Stroke | null;
   view: InkView;
   pen: LivePen | null;
-  /** Tratti selezionati mentre si spostano: solo traslati, senza ricalcolarne la forma (dec. 182). */
-  moving?: { strokes: Stroke[]; dx: number; dy: number } | null;
+  cursor?: PenCursor | null;
+  /** Tratti selezionati mentre si spostano o si ridimensionano: solo trasformati, senza ricalcolarne la forma (dec. 182, 235). */
+  moving?: MovingInk | null;
 }) {
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
@@ -183,7 +261,16 @@ export function InkCanvas({
             <InkStroke key={s.id} s={s} />
           ))}
           {moving && (
-            <Group transform={[{ translateX: moving.dx }, { translateY: moving.dy }]}>
+            <Group
+              transform={[
+                { translateX: moving.ax + moving.dx },
+                { translateY: moving.ay + moving.dy },
+                { scaleX: moving.sx },
+                { scaleY: moving.sy },
+                { translateX: -moving.ax },
+                { translateY: -moving.ay },
+              ]}
+            >
               {moving.strokes.map((s) => (
                 <InkStroke key={s.id} s={s} />
               ))}
@@ -192,6 +279,7 @@ export function InkCanvas({
           {live && <InkStroke s={live} />}
           {pen && <PenLive {...pen} />}
         </Group>
+        {cursor && <EraserCursor {...cursor} />}
       </SkiaCanvas>
     </View>
   );
@@ -222,15 +310,34 @@ const InkStroke = memo(function InkStroke({ s }: { s: Stroke }) {
   return <Ink look={s} path={d} filled={filled} />;
 });
 
-function PenLive({ pts, ...look }: LivePen) {
+function PenLive({ pts, pending, ...look }: LivePen) {
   const { tool, style, width } = look;
   const path = useDerivedValue(() => {
-    const a = pts.value;
-    const p: Pt[] = [];
-    for (let i = 0; i < a.length; i += 3) p.push({ x: a[i], y: a[i + 1], p: a[i + 2] });
-    return (p.length ? Skia.Path.MakeFromSVGString(strokeGeometry(p, tool, style, width).d) : null) ?? Skia.Path.Make();
+    let d = '';
+    const add = (a: number[]) => {
+      if (!a.length) return;
+      const p: Pt[] = [];
+      for (let i = 0; i < a.length; i += 3) p.push({ x: a[i], y: a[i + 1], p: a[i + 2] });
+      d += `${strokeGeometry(p, tool, style, width).d} `;
+    };
+    for (const x of pending.value) add(x.pts);
+    add(pts.value);
+    return (d ? Skia.Path.MakeFromSVGString(d) : null) ?? Skia.Path.Make();
   });
   // Con la pressione il tratto è sempre un contorno pieno, tranne linee tratteggiate ed evidenziatore.
   const { filled } = strokeGeometry([{ x: 0, y: 0, p: 0.5 }], tool, style, width);
   return <Ink look={look} path={path} filled={filled} />;
+}
+
+/** Cerchio della gomma sotto la Pencil, mosso sul thread dell'interfaccia: segue la penna senza ritardo. */
+function EraserCursor({ at, r, color, fill }: PenCursor) {
+  const cx = useDerivedValue(() => at.value.x);
+  const cy = useDerivedValue(() => at.value.y);
+  const radius = useDerivedValue(() => (at.value.x < 0 ? 0 : r));
+  return (
+    <Group>
+      <Circle cx={cx} cy={cy} r={radius} color={fill} />
+      <Circle cx={cx} cy={cy} r={radius} color={color} style="stroke" strokeWidth={1} />
+    </Group>
+  );
 }
