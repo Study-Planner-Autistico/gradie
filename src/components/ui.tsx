@@ -1,5 +1,5 @@
 import { LinearGradient } from 'expo-linear-gradient';
-import { useRef, useState, type ComponentRef, type ReactNode, type Ref } from 'react';
+import { useMemo, useRef, useState, type ComponentRef, type ReactNode, type Ref } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -14,7 +14,7 @@ import {
   type TextInputProps,
   type ViewStyle,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { t } from '../i18n';
 import { useTheme, type TintName } from '../theme';
 import { tap } from './haptics';
@@ -30,45 +30,80 @@ export type TextInputRef = ComponentRef<typeof TextInput>;
 /** Contenitore schermata: sfondo surface.sunken, margini 16, spazio per la tab bar. */
 /** Schermata con scorrimento. `header` resta fisso in alto, fuori dallo scorrimento. */
 /** `scrollEnabled`: false mentre si trascina un elemento (dec. 146). */
-export function Screen({ children, withTabBar = true, header, scrollEnabled = true }: { children: ReactNode; withTabBar?: boolean; header?: ReactNode; scrollEnabled?: boolean }) {
+/** `backdrop`: illustrazione in cima che scorre col contenuto; l'header diventa trasparente e ci galleggia sopra (Home, dec. 241). */
+export function Screen({
+  children,
+  withTabBar = true,
+  header,
+  scrollEnabled = true,
+  backdrop,
+  onScrollY,
+}: {
+  children: ReactNode;
+  withTabBar?: boolean;
+  header?: ReactNode;
+  scrollEnabled?: boolean;
+  backdrop?: ReactNode;
+  onScrollY?: (y: number) => void;
+}) {
   const { colors, spacing, layout } = useTheme();
+  const insets = useSafeAreaInsets();
+  const [headerH, setHeaderH] = useState(0);
   const tabScroll = useTabScroll();
   const scrollY = useRef(new Animated.Value(tabScroll.initialY)).current;
   // Sfumatura sotto l'header fisso: compare appena il contenuto ci passa sotto.
   const fade = scrollY.interpolate({ inputRange: [0, 24], outputRange: [0, 1], extrapolate: 'clamp' });
+  // Come Instagram: scendendo l'header se ne va col contenuto, risalendo torna subito, di quanto risali (dec. 242).
+  const headerShift = useMemo(() => {
+    const y = scrollY.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolateLeft: 'clamp' });
+    return Animated.multiply(Animated.diffClamp(y, 0, Math.max(headerH, 1)), -1);
+  }, [scrollY, headerH]);
   return (
-    <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1, backgroundColor: colors.bg }}>
+    <SafeAreaView edges={backdrop ? ['left', 'right'] : ['top', 'left', 'right']} style={{ flex: 1, backgroundColor: colors.bg }}>
       {header && (
-        <View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.sm, paddingBottom: spacing.xs, backgroundColor: colors.bg, zIndex: 1 }}>
+        <Animated.View
+          onLayout={backdrop ? (e) => setHeaderH(e.nativeEvent.layout.height) : undefined}
+          style={[
+            { paddingHorizontal: spacing.lg, paddingTop: spacing.sm, paddingBottom: spacing.xs, backgroundColor: colors.bg, zIndex: 1 },
+            !!backdrop && { position: 'absolute', top: 0, left: 0, right: 0, paddingTop: insets.top + spacing.sm, backgroundColor: 'transparent', transform: [{ translateY: headerShift }] },
+          ]}
+        >
           {header}
-          <Animated.View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: '100%', height: 32, opacity: fade }}>
+          {!backdrop && <Animated.View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: '100%', height: 32, opacity: fade }}>
             {/* Curva che cala subito e poi sfuma piano: attacca all'header senza fare una fascia bianca. */}
             <LinearGradient
               colors={[colors.bg, `${colors.bg}B3`, `${colors.bg}66`, `${colors.bg}33`, `${colors.bg}14`, `${colors.bg}00`]}
               locations={[0, 0.15, 0.35, 0.55, 0.78, 1]}
               style={{ flex: 1 }}
             />
-          </Animated.View>
-        </View>
+          </Animated.View>}
+        </Animated.View>
       )}
       <Animated.ScrollView
         onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], {
           useNativeDriver: true,
-          listener: (e: { nativeEvent: { contentOffset: { y: number } } }) => tabScroll.record(e.nativeEvent.contentOffset.y),
+          listener: (e: { nativeEvent: { contentOffset: { y: number } } }) => {
+            tabScroll.record(e.nativeEvent.contentOffset.y);
+            onScrollY?.(e.nativeEvent.contentOffset.y);
+          },
         })}
         scrollEventThrottle={16}
         scrollEnabled={scrollEnabled}
+        // Con l'illustrazione in cima niente rimbalzo: tirando giù si vedrebbe il fondo vuoto sopra il cielo.
+        bounces={!backdrop}
+        showsVerticalScrollIndicator={!backdrop}
         contentOffset={tabScroll.contentOffset}
         ref={tabScroll.ref}
-        contentInsetAdjustmentBehavior="automatic"
+        contentInsetAdjustmentBehavior={backdrop ? 'never' : 'automatic'}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
           paddingHorizontal: spacing.lg,
-          paddingTop: spacing.sm,
+          paddingTop: backdrop ? headerH + spacing.sm : spacing.sm,
           gap: spacing.md,
           paddingBottom: withTabBar ? layout.tabBarClearance : spacing.xxl,
         }}
       >
+        {backdrop}
         {children}
       </Animated.ScrollView>
     </SafeAreaView>

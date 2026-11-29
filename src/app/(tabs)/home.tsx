@@ -1,7 +1,10 @@
+import { GlassContainer, GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { LinearGradient } from 'expo-linear-gradient';
-import { router } from 'expo-router';
-import { Fragment, useEffect, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { setStatusBarStyle } from 'expo-status-bar';
+import { router, useFocusEffect } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Fragment, useCallback, useEffect, useState } from 'react';
+import { Image, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { openAgenda } from '../../components/openAgenda';
 import { addDaysYmd, isDeadlineComplete, occurrencesOn, useAgenda, ymd, type Occurrence } from '../../state/agenda';
 import { tap } from '../../components/haptics';
@@ -17,7 +20,7 @@ import { setMenuOpen, useMenuOpen } from '../../state/menu';
 import { useNotes } from '../../state/whiteboard';
 import { sheetsOf, sortBooks, useSheets } from '../../state/notebooks';
 import { subjectLook, useSubjectLooks, useSubjects } from '../../state/subjects';
-import { covers, fonts, useTheme } from '../../theme';
+import { covers, darkColors, fonts, lightColors, useTheme } from '../../theme';
 import { registerTabScreen, TabSwipe } from '../../components/TabSwipe';
 import { Icon } from '../../components/icons';
 import { unreadTotal, useThreads } from '../../state/messages';
@@ -34,6 +37,18 @@ const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const label = (i: DemoAgendaItem) => (i.start ? `${i.title} · ${i.start}` : i.title);
 const toMin = (hhmm?: string) => (hhmm ? Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5)) : undefined);
 
+/** Sfondo della Home secondo l'ora (dec. 241): alba 6–8, giorno 8–19, alba come tramonto 19–20, notte 20–6. */
+const SKIES = {
+  alba: require('../../../assets/illustrations/home-alba.webp'),
+  giorno: require('../../../assets/illustrations/home-giorno.webp'),
+  notte: require('../../../assets/illustrations/home-notte.webp'),
+};
+const SKY_RATIO = 506 / 788;
+const skyOf = (min: number): keyof typeof SKIES => {
+  const h = Math.floor(min / 60);
+  return h >= 8 && h < 19 ? 'giorno' : (h >= 6 && h < 8) || h === 19 ? 'alba' : 'notte';
+};
+
 /** Minuti dalla mezzanotte, aggiornati ogni 30 secondi. */
 function useClock() {
   const [now, setNow] = useState(() => new Date());
@@ -49,13 +64,31 @@ function useClock() {
  * riquadro "Oggi" come un orario; prossime scadenze; appunti delle materie di oggi; la tua classe.
  */
 function HomeScreen() {
-  const { spacing } = useTheme();
+  const { colors, spacing, radius, layout, isDark } = useTheme();
   const { active } = useEnvironment();
   const menuOpen = useMenuOpen();
   const now = useClock();
   const agenda = useAgenda();
   const date = ymd(now);
   const todayItems = occurrencesOn(agenda, date);
+  const sky = skyOf(now.getHours() * 60 + now.getMinutes());
+  const { width } = useWindowDimensions();
+  // L'header è trasparente: quando ci passa sotto il foglio, icone e barra di stato tornano ai colori del tema.
+  const insetTop = useSafeAreaInsets().top;
+  const headerBottom = insetTop + spacing.sm + layout.iconButton + spacing.xs;
+  const [sheetY, setSheetY] = useState(Infinity);
+  const [onSheet, setOnSheet] = useState(false);
+  // Il testo sopra il cielo segue l'illustrazione, non il tema: scuro di giorno, chiaro di notte.
+  const skyFg = sky === 'notte' ? darkColors.text : lightColors.text;
+  // Icone sul cielo: quasi nere su alba e giorno e un po' più spesse, per staccarsi da nuvole e foglie.
+  const fg = onSheet ? colors.text : sky === 'notte' ? darkColors.text : darkColors.bg;
+  // Anche l'ora e la batteria in alto seguono il cielo; uscendo dalla Home torna quella del tema.
+  useFocusEffect(
+    useCallback(() => {
+      setStatusBarStyle(onSheet ? (isDark ? 'light' : 'dark') : sky === 'notte' ? 'light' : 'dark');
+      return () => setStatusBarStyle('auto');
+    }, [sky, onSheet, isDark]),
+  );
   // Solo gli eventi dell'Agenda con il loro orario (dec. 132): niente compiti, verifiche o altre attività,
   // che stanno in Prossime scadenze. Prima quelli con l'ora, in ordine; poi quelli di tutto il giorno (chiusure).
   const schedule = todayItems.filter((i) => i.kind !== 'activity').sort((a, b) => (a.start ?? '99').localeCompare(b.start ?? '99'));
@@ -68,27 +101,54 @@ function HomeScreen() {
 
   return (
     <PushDrawer>
-      <Screen header={<TopBar menuOpen={menuOpen} onMenu={() => setMenuOpen(!menuOpen)} />}>
+      <Screen
+        header={<TopBar menuOpen={menuOpen} onMenu={() => setMenuOpen(!menuOpen)} fg={fg} glass={onSheet} stroke={onSheet ? 2 : 2.5} />}
+        onScrollY={(y) => setOnSheet(sheetY - y <= headerBottom - layout.iconButton / 2)}
+        backdrop={<Image source={SKIES[sky]} accessibilityIgnoresInvertColors style={{ position: 'absolute', top: 0, left: 0, width, height: width / SKY_RATIO }} />}
+      >
         <View style={{ alignItems: 'center', gap: spacing.xs, marginTop: spacing.xl, marginBottom: spacing.lg }}>
-          <DayTitle date={now} />
+          <DayTitle date={now} fg={skyFg} />
         </View>
+        <Greeting hour={now.getHours()} fg={skyFg} />
 
-        <Greeting hour={now.getHours()} />
-        <ResumeRow />
-        <TodayCard items={schedule} tomorrow={tomorrow} now={now} />
-        <Deadlines items={deadlines} />
-        <RecentBooks />
-        {klass && <ClassTile klass={klass} />}
-        {/* Solo per i test: l'onboarding è disattivato all'avvio (dec. 130), da qui si riapre. Da togliere. */}
-        <Button title={t.home.testOnboarding} iconBefore="play" onPress={() => router.push('/onboarding')} />
+        {/* Foglio sul fondo della pagina sopra l'illustrazione; lascia vedere montagna e colline. */}
+        <View
+          onLayout={(e) => setSheetY(e.nativeEvent.layout.y)}
+          style={{ marginTop: 120, marginHorizontal: -spacing.lg, paddingHorizontal: spacing.lg, paddingTop: spacing.xl, gap: spacing.md, backgroundColor: colors.bg, borderTopLeftRadius: radius.xxl, borderTopRightRadius: radius.xxl }}
+        >
+          <ResumeRow />
+          <TodayCard items={schedule} tomorrow={tomorrow} now={now} />
+          <Deadlines items={deadlines} />
+          <RecentBooks />
+          {klass && <ClassTile klass={klass} />}
+          {/* Solo per i test: l'onboarding è disattivato all'avvio (dec. 130), da qui si riapre. Da togliere. */}
+          <Button title={t.home.testOnboarding} iconBefore="play" onPress={() => router.push('/onboarding')} />
+        </View>
       </Screen>
     </PushDrawer>
   );
 }
 
-/** In alto, senza bordi e fissi: menu e campanella a sinistra, messaggi a destra. Icone Hugeicons (dec. 124, 159). */
-function TopBar({ menuOpen, onMenu }: { menuOpen: boolean; onMenu: () => void }) {
-  const { colors, layout } = useTheme();
+/**
+ * In alto: menu e campanella a sinistra, messaggi a destra. Icone Hugeicons (dec. 124, 159).
+ * Sul cielo sono icone semplici; quando tornano a metà pagina diventano pulsanti in Liquid Glass (menu e campanella
+ * nella stessa pillola) e, risalendo fino al cielo, il vetro si scioglie di nuovo nelle icone (dec. 242).
+ */
+function TopBar({ menuOpen, onMenu, fg, glass, stroke }: { menuOpen: boolean; onMenu: () => void; fg: string; glass: boolean; stroke: number }) {
+  const { colors, layout, radius, isDark } = useTheme();
+  const native = isLiquidGlassAvailable();
+  const pill = {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    borderRadius: radius.pill,
+    // Senza Liquid Glass (Android, iOS vecchi): pillola piatta col bordo 2 px dello stile storybook (dec. 223).
+    ...(!native && glass && { backgroundColor: colors.surface, borderWidth: 2, borderColor: colors.border }),
+  };
+  const glassProps = {
+    glassEffectStyle: { style: glass ? ('regular' as const) : ('none' as const), animate: true, animationDuration: 0.35 },
+    isInteractive: true,
+    colorScheme: isDark ? ('dark' as const) : ('light' as const),
+  };
   const unread = unreadTotal(useThreads());
   const notifs = useUnreadNotifications();
   const btn = ({ pressed }: { pressed: boolean }) => ({
@@ -99,8 +159,8 @@ function TopBar({ menuOpen, onMenu }: { menuOpen: boolean; onMenu: () => void })
     opacity: pressed ? 0.6 : 1,
   });
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', marginLeft: -10 }}>
+    <GlassContainer spacing={8} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+      <GlassView {...glassProps} style={[pill, { marginLeft: -10 }]}>
         <Pressable
           onPress={() => {
             tap();
@@ -111,7 +171,7 @@ function TopBar({ menuOpen, onMenu }: { menuOpen: boolean; onMenu: () => void })
           accessibilityState={{ expanded: menuOpen }}
           style={btn}
         >
-          <Icon name={menuOpen ? 'close' : 'menu'} size={26} color={colors.text} />
+          <Icon name={menuOpen ? 'close' : 'menu'} size={26} color={fg} strokeWidth={stroke} />
         </Pressable>
         <Pressable
           onPress={() => {
@@ -123,7 +183,7 @@ function TopBar({ menuOpen, onMenu }: { menuOpen: boolean; onMenu: () => void })
           style={btn}
         >
           <View>
-            <Icon name="bell" size={26} color={colors.text} />
+            <Icon name="bell" size={26} color={fg} strokeWidth={stroke} />
             {/* Notifiche non lette (dec. 231). */}
             {notifs > 0 && (
               <View style={{ position: 'absolute', top: -6, right: -8, minWidth: 18, height: 18, paddingHorizontal: 4, borderRadius: 9, backgroundColor: colors.danger, alignItems: 'center', justifyContent: 'center' }}>
@@ -132,10 +192,10 @@ function TopBar({ menuOpen, onMenu }: { menuOpen: boolean; onMenu: () => void })
             )}
           </View>
         </Pressable>
-      </View>
-      <View style={{ flexDirection: 'row' }}>
+      </GlassView>
+      <GlassView {...glassProps} style={[pill, { marginRight: -10 }]}>
         <Pressable onPress={() => router.push('/cerca')} accessibilityRole="button" accessibilityLabel={t.studyFlow.search} style={btn}>
-          <Icon name="search-outline" size={24} color={colors.text} />
+          <Icon name="search-outline" size={24} color={fg} strokeWidth={stroke} />
         </Pressable>
         <Pressable
           onPress={() => {
@@ -144,10 +204,10 @@ function TopBar({ menuOpen, onMenu }: { menuOpen: boolean; onMenu: () => void })
           }}
           accessibilityRole="button"
           accessibilityLabel={unread ? `${t.a11y.messages}, ${t.messages.unreadA11y(unread)}` : t.a11y.messages}
-          style={(s) => ({ ...btn(s), marginRight: -10 })}
+          style={btn}
         >
           <View>
-            <Icon name="paper-plane-outline" size={26} color={colors.text} />
+            <Icon name="paper-plane-outline" size={26} color={fg} strokeWidth={stroke} />
             {/* Messaggi non letti (dec. 189). */}
             {unread > 0 && (
               <View style={{ position: 'absolute', top: -6, right: -8, minWidth: 18, height: 18, paddingHorizontal: 4, borderRadius: 9, backgroundColor: colors.danger, alignItems: 'center', justifyContent: 'center' }}>
@@ -156,13 +216,13 @@ function TopBar({ menuOpen, onMenu }: { menuOpen: boolean; onMenu: () => void })
             )}
           </View>
         </Pressable>
-      </View>
-    </View>
+      </GlassView>
+    </GlassContainer>
   );
 }
 
-function DayTitle({ date }: { date: Date }) {
-  const { colors, typography, spacing } = useTheme();
+function DayTitle({ date, fg }: { date: Date; fg: string }) {
+  const { typography, spacing } = useTheme();
   const weekday = capitalize(date.toLocaleDateString(locale, { weekday: 'long' }));
   const full = date.toLocaleDateString(locale, { day: 'numeric', month: 'long', year: 'numeric' });
   return (
@@ -173,11 +233,11 @@ function DayTitle({ date }: { date: Date }) {
         accessibilityRole="header"
         numberOfLines={1}
         adjustsFontSizeToFit
-        style={{ fontFamily: fonts.heading, fontSize: 52, lineHeight: 60, letterSpacing: -0.5, paddingHorizontal: spacing.xs, color: colors.heading }}
+        style={{ fontFamily: fonts.heading, fontSize: 52, lineHeight: 60, letterSpacing: -0.5, paddingHorizontal: spacing.xs, color: fg }}
       >
         {weekday}
       </Text>
-      <Text style={[typography.body, { fontSize: 18, color: colors.textSecondary }]}>{full}</Text>
+      <Text style={[typography.body, { fontSize: 18, color: fg }]}>{full}</Text>
     </>
   );
 }
@@ -213,13 +273,13 @@ function ResumeRow() {
  * Saluto sopra "Oggi" (dec. 199), al centro, con il solo nome dell'account: buongiorno fino a mezzogiorno,
  * buon pomeriggio dalle 12, buonasera dalle 19 (e di notte, fino alle 5). Cambia da solo con l'ora.
  */
-function Greeting({ hour: h }: { hour: number }) {
-  const { colors, spacing } = useTheme();
+function Greeting({ hour: h, fg }: { hour: number; fg: string }) {
+  const { spacing } = useTheme();
   const { firstName } = useProfile();
   const g = h >= 19 || h < 5 ? t.greeting.evening : h >= 12 ? t.greeting.afternoon : t.greeting.morning;
   const name = firstName.trim();
   return (
-    <Text accessibilityRole="header" style={{ fontFamily: fonts.heading, fontSize: 24, lineHeight: 30, textAlign: 'center', color: colors.text, marginBottom: spacing.sm }}>
+    <Text accessibilityRole="header" style={{ fontFamily: fonts.heading, fontSize: 24, lineHeight: 30, textAlign: 'center', color: fg, marginBottom: spacing.sm }}>
       {name ? `${g}, ${name}` : g}
     </Text>
   );
