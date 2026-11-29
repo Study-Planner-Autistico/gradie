@@ -21,6 +21,7 @@ import { covers, fonts, useTheme } from '../../theme';
 import { registerTabScreen, TabSwipe } from '../../components/TabSwipe';
 import { Icon } from '../../components/icons';
 import { unreadTotal, useThreads } from '../../state/messages';
+import { useUnreadNotifications } from '../../state/notifications';
 import { useProfile } from '../../state/profile';
 
 /** Ordine di importanza per scegliere l'impegno di domani. */
@@ -87,8 +88,9 @@ function HomeScreen() {
 
 /** In alto, senza bordi e fissi: menu e campanella a sinistra, messaggi a destra. Icone Hugeicons (dec. 124, 159). */
 function TopBar({ menuOpen, onMenu }: { menuOpen: boolean; onMenu: () => void }) {
-  const { colors, layout, radius } = useTheme();
+  const { colors, layout } = useTheme();
   const unread = unreadTotal(useThreads());
+  const notifs = useUnreadNotifications();
   const btn = ({ pressed }: { pressed: boolean }) => ({
     width: layout.iconButton,
     height: layout.iconButton,
@@ -117,12 +119,17 @@ function TopBar({ menuOpen, onMenu }: { menuOpen: boolean; onMenu: () => void })
             router.push('/notifiche');
           }}
           accessibilityRole="button"
-          accessibilityLabel={t.a11y.notifications}
+          accessibilityLabel={notifs ? `${t.a11y.notifications}, ${notifs}` : t.a11y.notifications}
           style={btn}
         >
           <View>
             <Icon name="bell" size={26} color={colors.text} />
-            <View style={{ position: 'absolute', top: 1, right: 2, width: 8, height: 8, borderRadius: radius.pill, backgroundColor: colors.danger }} />
+            {/* Notifiche non lette (dec. 231). */}
+            {notifs > 0 && (
+              <View style={{ position: 'absolute', top: -6, right: -8, minWidth: 18, height: 18, paddingHorizontal: 4, borderRadius: 9, backgroundColor: colors.danger, alignItems: 'center', justifyContent: 'center' }}>
+                <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>{notifs}</Text>
+              </View>
+            )}
           </View>
         </Pressable>
       </View>

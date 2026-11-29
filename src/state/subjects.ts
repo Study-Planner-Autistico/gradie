@@ -7,7 +7,9 @@ import { COVER_COLORS, COVER_THEMES, type CoverColor, type CoverTheme } from '..
 // dell'università, perché l'ambiente di partenza è l'Università di Bologna (dec. 196).
 let subjects: string[] = [...demoSubjects.universita];
 /** Copertina del quaderno: tema (fantasia) e colore (dec. 144). */
-export type NotebookLook = { theme: CoverTheme; color: CoverColor };
+/** Raccolta della copertina (dec. 233): senza valore sono quelle disegnate nello stile dell'app (predefinite), 'classic' le immagini di prima. */
+export type CoverCollection = 'gradie' | 'classic';
+export type NotebookLook = { theme: CoverTheme; color: CoverColor; collection?: CoverCollection };
 /** Copertine scelte, per materia (chiave in minuscolo). */
 let looks: Record<string, NotebookLook> = {};
 const listeners = new Set<() => void>();

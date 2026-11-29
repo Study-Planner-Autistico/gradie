@@ -1,6 +1,6 @@
 // Pezzi comuni di Appunti e quaderno (dec. 142-145): copertina, menu rapido, copertina disegnata, editor del quaderno, ordine (dec. 146: trascinando).
 import { useState, type ReactNode } from 'react';
-import { Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { t } from '../i18n';
 import type { Sheet, SortMode } from '../state/notebooks';
 import { useSettings } from '../state/settings';
@@ -9,7 +9,10 @@ import { getBoardItems, getNoteMeta, type StudyStatus } from '../state/whiteboar
 import { notify } from './dialogs';
 import { downloadNotes } from './whiteboard/exportPdf';
 import { useTheme } from '../theme';
-import { COVER_ART, COVER_COLORS, COVER_RATIO, COVER_SWATCH, COVER_THEMES, COVER_TITLE } from './coverArt';
+import { fonts } from '../theme/tokens';
+import { COVER_COLORS, COVER_RATIO, COVER_SWATCH, COVER_THEMES } from './coverArt';
+import { CoverPicture, labelBox } from './CoverArtwork';
+import { CoverGallery } from './CoverGallery';
 import { tap } from './haptics';
 import type { DragHandle } from './SortableGrid';
 import { Button, TextField, type IconName } from './ui';
@@ -210,7 +213,7 @@ const PLAIN_TITLE = { left: 0.2, right: 0.86, top: 0.28, bottom: 0.42 };
 export function NotebookCover({ look, name, width, height }: { look: NotebookLook; name: string; width: number; height: number }) {
   const { plainCovers } = useSettings();
   // Copertine semplici (dec. 145): solo il colore, con un'etichetta bianca al posto della fantasia.
-  const box = plainCovers ? PLAIN_TITLE : COVER_TITLE[look.theme];
+  const box = plainCovers ? PLAIN_TITLE : labelBox(look.theme, look.collection);
   // Dimensione del nome calcolata qui (sul web il testo non si rimpicciolisce da solo):
   // una riga se ci sta abbastanza grande, altrimenti due righe più piccole.
   const bw = (box.right - box.left) * width - 8;
@@ -238,7 +241,7 @@ export function NotebookCover({ look, name, width, height }: { look: NotebookLoo
           />
         </View>
       ) : (
-        <Image source={COVER_ART[look.theme][look.color]} style={{ width, height }} resizeMode="stretch" accessibilityIgnoresInvertColors />
+        <CoverPicture theme={look.theme} color={look.color} collection={look.collection} width={width} height={height} />
       )}
       {!!name && (
         <View
@@ -253,7 +256,7 @@ export function NotebookCover({ look, name, width, height }: { look: NotebookLoo
             justifyContent: 'center',
           }}
         >
-          <Text numberOfLines={twoLines ? 2 : 1} allowFontScaling={false} style={{ color: '#1F1F1F', fontWeight: '800', textAlign: 'center', fontSize, lineHeight: Math.round(fontSize * 1.15) }}>
+          <Text numberOfLines={twoLines ? 2 : 1} allowFontScaling={false} style={{ color: '#4B4B4B', fontFamily: fonts.title, fontWeight: '600', textAlign: 'center', fontSize, lineHeight: Math.round(fontSize * 1.15) }}>
             {name}
           </Text>
         </View>
@@ -280,6 +283,7 @@ export function NotebookEditor({
   const [name, setName] = useState(initial?.name ?? '');
   const [look, setLook] = useState<NotebookLook>(initial?.look ?? { theme: 'stripes', color: 'blue' });
   const [err, setErr] = useState<string | undefined>();
+  const [gallery, setGallery] = useState(false);
   const save = () => {
     const v = name.trim();
     if (!v) return setErr(t.activitiesHub.subjectEmpty);
@@ -319,7 +323,35 @@ export function NotebookEditor({
                 </View>
               </View>
 
-              {!plainCovers && <Text style={[typography.overline, { color: colors.textSecondary }]}>{t.activitiesHub.bookTheme}</Text>}
+              {!plainCovers && (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+                  <Text style={[typography.overline, { flex: 1, color: colors.textSecondary }]}>{t.activitiesHub.bookTheme}</Text>
+                  {/* Tutte le copertine, con filtri e categorie (dec. 233). */}
+                  <Pressable
+                    onPress={() => {
+                      tap();
+                      setGallery(true);
+                    }}
+                    accessibilityRole="button"
+                    hitSlop={6}
+                    style={({ pressed }) => ({
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 4,
+                      minHeight: 32,
+                      paddingHorizontal: spacing.md,
+                      borderRadius: radius.lg,
+                      borderWidth: 2,
+                      borderBottomWidth: pressed ? 2 : 4,
+                      borderColor: colors.border,
+                      backgroundColor: colors.surface,
+                    })}
+                  >
+                    <Icon name="color-palette-outline" size={16} color={colors.accent} />
+                    <Text style={[typography.caption, { fontWeight: '700', color: colors.accent }]}>{t.activitiesHub.allCovers}</Text>
+                  </Pressable>
+                </View>
+              )}
               {!plainCovers && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm }}>
                 {COVER_THEMES.map((th) => {
                   const on = look.theme === th;
@@ -333,7 +365,7 @@ export function NotebookEditor({
                       style={{ alignItems: 'center', gap: 4 }}
                     >
                       <View style={{ borderRadius: radius.sm, borderWidth: 2, borderColor: on ? colors.accent : 'transparent', padding: 2 }}>
-                        <Image source={COVER_ART[th][look.color]} style={{ width: THUMB_W, height: THUMB_H, borderRadius: radius.sm - 2 }} />
+                        <CoverPicture theme={th} color={look.color} collection={look.collection} width={THUMB_W} height={THUMB_H} />
                       </View>
                       <Text style={[typography.caption, { color: on ? colors.text : colors.textSecondary, fontWeight: on ? '700' : '400' }]}>{t.activitiesHub.themes[th]}</Text>
                     </Pressable>
@@ -370,6 +402,16 @@ export function NotebookEditor({
           </Pressable>
         </Pressable>
       </KeyboardAvoidingView>
+      {gallery && (
+        <CoverGallery
+          value={look}
+          onClose={() => setGallery(false)}
+          onPick={(l) => {
+            setLook(l);
+            setGallery(false);
+          }}
+        />
+      )}
     </Modal>
   );
 }

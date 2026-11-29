@@ -241,6 +241,35 @@ export const demoRequests = [
 export const demoFollowing = ['f1', 'f2', 'f3', 'f4', 'p3', 'p4', 'p5', 'n1', 'n2', 'n3', 'n4', 'n5', 'n6', 'n7'];
 export const demoFollowers = ['f1', 'f2', 'f3', 'f4', 'p1', 'p2', 'p5', 'n2', 'n3', 'n5', 'n7', 'n8'];
 
+/**
+ * Notifiche di esempio (dec. 231) che non nascono da altri dati: appuntamenti dell'Agenda, pagamento dell'abbonamento e
+ * news di Gradie. Messaggi e richieste d'amicizia arrivano dai loro stati (messages, friends). Nessun importo: i prezzi
+ * di Premium non sono decisi (dec. 42).
+ */
+export type DemoNotification =
+  | { id: string; kind: 'appointment'; minutesAgo: number; agendaId: string }
+  | { id: string; kind: 'payment'; minutesAgo: number }
+  | { id: string; kind: 'news'; minutesAgo: number; it: { title: string; body: string }; en: { title: string; body: string } };
+export const demoNotifications: DemoNotification[] = [
+  { id: 'n-a4', kind: 'appointment', minutesAgo: 25, agendaId: 'a4' },
+  { id: 'n-a5', kind: 'appointment', minutesAgo: 150, agendaId: 'a5' },
+  {
+    id: 'n-news1',
+    kind: 'news',
+    minutesAgo: 60 * 5,
+    it: { title: 'Nuovo registro voti', body: 'Medie per materia con i colori dei tuoi quaderni. Lo trovi nel menu.' },
+    en: { title: 'New grade book', body: 'Averages by subject in your notebook colours. Find it in the menu.' },
+  },
+  { id: 'n-pay', kind: 'payment', minutesAgo: 60 * 26 },
+  {
+    id: 'n-news2',
+    kind: 'news',
+    minutesAgo: 60 * 24 * 3,
+    it: { title: 'ClassRoom è arrivato', body: 'Entra nei corsi con il codice di 6 caratteri e invita i compagni con un link.' },
+    en: { title: 'ClassRoom is here', body: 'Join courses with the 6-character code and invite classmates with a link.' },
+  },
+];
+
 /** Paesi per la bandiera del profilo (codice ISO, nome IT/EN). */
 export const demoCountries: { code: string; it: string; en: string }[] = [
   { code: 'IT', it: 'Italia', en: 'Italy' },

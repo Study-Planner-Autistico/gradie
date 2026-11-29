@@ -106,44 +106,129 @@ export function DayStrip({
   );
 }
 
-/** Card piatta di un evento (dec. 157-158), icone piene: icona del tipo nel suo riquadro tinto, titolo, orario con l'orologio e, a capo, l'aula. */
-function EventCard({ item, onPress }: { item: DemoAgendaItem; onPress?: () => void }) {
+/** Altezza della fascia in basso che compare nella card dell'impegno in corso. */
+const LIVE_FOOT = 52;
+
+/**
+ * Card piatta di un evento (dec. 157-158), icone piene: icona del tipo nel suo riquadro tinto, titolo, orario con
+ * l'orologio e, a capo, l'aula. L'impegno in corso (dec. 240) diventa una card piena del colore del brand, testi
+ * bianchi e in basso "In corso · fino alle…" con la rotellina che gira. Al cambio d'impegno la card che finisce torna
+ * piatta e quella che inizia si riempie con un piccolo rimbalzo, poco dopo.
+ */
+function EventCard({ item, live = false, onPress }: { item: DemoAgendaItem; live?: boolean; onPress?: () => void }) {
   const { colors, typography, radius, spacing } = useTheme();
   const tint = colors.tints[item.kind];
   const time = `${item.start} – ${item.end}`;
+  // p: 0 card piatta, 1 card in corso (colori e fascia in basso). pop: il rimbalzo quando diventa in corso.
+  const [p] = useState(() => new Animated.Value(live ? 1 : 0));
+  const [pop] = useState(() => new Animated.Value(1));
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    if (live) {
+      // Prima si spegne la card che finisce, poi si accende questa: si vede il passaggio dall'una all'altra.
+      Animated.sequence([
+        Animated.delay(180),
+        Animated.parallel([
+          Animated.spring(p, { toValue: 1, friction: 8, tension: 60, useNativeDriver: false }),
+          Animated.sequence([
+            Animated.timing(pop, { toValue: 0.94, duration: 120, easing: Easing.out(Easing.quad), useNativeDriver: false }),
+            Animated.spring(pop, { toValue: 1, friction: 4, tension: 120, useNativeDriver: false }),
+          ]),
+        ]),
+      ]).start();
+    } else {
+      Animated.timing(p, { toValue: 0, duration: 260, easing: Easing.inOut(Easing.quad), useNativeDriver: false }).start();
+    }
+  }, [live, p, pop]);
+
+  const bg = p.interpolate({ inputRange: [0, 1], outputRange: [colors.surface, colors.accent] });
+  const strong = p.interpolate({ inputRange: [0, 1], outputRange: [colors.text, colors.onAccent] });
+  const soft = p.interpolate({ inputRange: [0, 1], outputRange: [colors.textSecondary, 'rgba(255,255,255,0.88)'] });
+  const iconBg = p.interpolate({ inputRange: [0, 1], outputRange: [tint.bg, 'rgba(255,255,255,0.22)'] });
+  const footH = p.interpolate({ inputRange: [0, 1], outputRange: [0, LIVE_FOOT] });
+  const iconColor = live ? colors.onAccent : undefined;
+
   const line = (icon: IconName, text: string) => (
     <View style={[styles.row, { gap: spacing.xs }]}>
-      <Icon name={icon} size={14} color={colors.textTertiary} />
-      <Text style={[typography.time, { flex: 1, color: colors.textSecondary }]}>
+      <Icon name={icon} size={14} color={iconColor ?? colors.textTertiary} />
+      <Animated.Text style={[typography.time, { flex: 1, color: soft }]}>
         {text}
-      </Text>
+      </Animated.Text>
     </View>
   );
   // Un tocco non fa niente; tenendo premuto si apre la modifica (dec. 195, prima bastava un tocco, dec. 186).
   return (
-    <Pressable
-      onLongPress={onPress}
-      delayLongPress={350}
-      disabled={!onPress}
-      accessibilityRole={onPress ? 'button' : undefined}
-      accessibilityHint={onPress ? t.agenda.holdToEdit : undefined}
-      accessibilityActions={onPress ? [{ name: 'activate' }, { name: 'longpress' }] : undefined}
-      onAccessibilityAction={onPress ? () => onPress() : undefined}
-      accessibilityLabel={[t.agenda.kind[item.kind], item.title, time, item.meta, item.locked && t.agenda.teacherTimetable].filter(Boolean).join(', ')}
-      style={({ pressed }) => ({ flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md, backgroundColor: colors.surface, borderRadius: radius.xl, opacity: pressed ? 0.75 : 1 })}
+    <Animated.View
+      style={{
+        flex: 1,
+        alignSelf: 'stretch',
+        borderRadius: radius.xl,
+        backgroundColor: bg,
+        transform: [{ scale: pop }],
+        boxShadow: live ? `0 8px 20px ${colors.accent}55` : undefined,
+      }}
     >
-      <View style={{ width: 40, height: 40, borderRadius: radius.lg, backgroundColor: tint.bg, alignItems: 'center', justifyContent: 'center' }}>
-        <Icon name={KIND_ICON[item.kind]} size={20} color={tint.fg} />
-      </View>
-      <View style={{ flex: 1, gap: spacing.xxs }}>
-        <Text style={[typography.headline, { color: colors.text }]}>
-          {item.title}
-        </Text>
-        {line('time', time)}
-        {item.meta ? line('location', item.meta) : null}
-      </View>
-      {item.locked && <Icon name="lock-closed" size={14} color={colors.textTertiary} accessibilityLabel={t.agenda.teacherTimetable} />}
-    </Pressable>
+      <Pressable
+        onLongPress={onPress}
+        delayLongPress={350}
+        disabled={!onPress}
+        accessibilityRole={onPress ? 'button' : undefined}
+        accessibilityHint={onPress ? t.agenda.holdToEdit : undefined}
+        accessibilityActions={onPress ? [{ name: 'activate' }, { name: 'longpress' }] : undefined}
+        onAccessibilityAction={onPress ? () => onPress() : undefined}
+        accessibilityLabel={[live && t.agenda.liveUntil(item.end!), t.agenda.kind[item.kind], item.title, time, item.meta, item.locked && t.agenda.teacherTimetable].filter(Boolean).join(', ')}
+        style={({ pressed }) => ({ flex: 1, padding: spacing.md, justifyContent: 'center', opacity: pressed ? 0.75 : 1 })}
+      >
+        <View style={[styles.row, { gap: spacing.md }]}>
+          <Animated.View style={{ width: 40, height: 40, borderRadius: radius.lg, backgroundColor: iconBg, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name={KIND_ICON[item.kind]} size={20} color={iconColor ?? tint.fg} />
+          </Animated.View>
+          <View style={{ flex: 1, gap: spacing.xxs }}>
+            <Animated.Text style={[typography.headline, { color: strong }]}>
+              {item.title}
+            </Animated.Text>
+            {line('time', time)}
+            {item.meta ? line('location', item.meta) : null}
+          </View>
+          {item.locked && <Icon name="lock-closed" size={14} color={iconColor ?? colors.textTertiary} accessibilityLabel={t.agenda.teacherTimetable} />}
+        </View>
+        {/* Fascia dell'impegno in corso: si apre e si chiude con la card. */}
+        <Animated.View style={{ height: footH, opacity: p, overflow: 'hidden' }}>
+          <View style={[styles.row, { height: LIVE_FOOT, paddingTop: spacing.sm, gap: spacing.md }]}>
+            <Text style={[typography.callout, { flex: 1, color: colors.onAccent, fontWeight: '700' }]} numberOfLines={1}>
+              {t.agenda.liveUntil(item.end!)}
+            </Text>
+            <View style={{ width: 44, height: 44, borderRadius: radius.lg, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' }}>
+              {live && <Spinner color={colors.accent} />}
+            </View>
+          </View>
+        </Animated.View>
+      </Pressable>
+    </Animated.View>
+  );
+}
+
+/** Rotellina a trattini che gira, come nel riquadro bianco dell'impegno in corso. */
+function Spinner({ color }: { color: string }) {
+  const [spin] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    const loop = Animated.loop(Animated.timing(spin, { toValue: 1, duration: 1600, easing: Easing.linear, useNativeDriver: true }));
+    loop.start();
+    return () => loop.stop();
+  }, [spin]);
+  const rotate = spin.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] });
+  return (
+    <Animated.View style={{ width: 22, height: 22, transform: [{ rotate }] }} accessible={false}>
+      {Array.from({ length: 8 }, (_, k) => (
+        <View key={k} style={{ position: 'absolute', left: 10, top: 0, width: 2.5, height: 22, alignItems: 'center', transform: [{ rotate: `${k * 45}deg` }] }}>
+          <View style={{ width: 2.5, height: 6, borderRadius: 2, backgroundColor: color, opacity: 0.35 + (k / 7) * 0.65 }} />
+        </View>
+      ))}
+    </Animated.View>
   );
 }
 
@@ -283,7 +368,7 @@ export function DayTimeline<T extends DemoAgendaItem>({ items, day, onOpen, onAd
             </View>
             )}
             <View style={{ flex: 1 }}>
-              <EventCard item={item} onPress={onOpen ? () => onOpen(item) : undefined} />
+              <EventCard item={item} live={live} onPress={onOpen ? () => onOpen(item) : undefined} />
               {onAddAt && endMin < Math.min(23 * 60 + 59, starts[i + 1] ?? Infinity) && !timed.slice(0, i).some((other) => minutes(other.end!) > endMin) && (
                 addSlot(item.end!, starts[i + 1] ?? Infinity)
               )}
