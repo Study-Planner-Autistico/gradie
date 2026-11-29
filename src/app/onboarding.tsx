@@ -19,16 +19,10 @@ import {
   Segmented,
   SelectPills,
   StepTransition,
+  WelcomeVideo,
 } from '../components/onboarding';
 import { Button, Card, Checkbox, Chip, IconButton, SectionMessage, TextField, type IconName, type TextInputRef } from '../components/ui';
-import {
-  demoDegreeTypes,
-  demoInstitutions,
-  demoRecoveryCodes,
-  demoSplits,
-  demoSubjects,
-  demoTracks,
-} from '../data/demo';
+import { demoDegreeTypes, demoInstitutions, demoRecoveryCodes, demoSplits, demoSubjects, demoTracks } from '../data/demo';
 import { t } from '../i18n';
 import { setSubjects } from '../state/subjects';
 import { useTheme } from '../theme';
@@ -187,8 +181,9 @@ export default function Onboarding() {
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }} edges={['top', 'bottom', 'left', 'right']}>
       {step === 'welcome' && (
         <>
-          <StatusBar style="light" />
+          <StatusBar style="dark" />
           <LinearGradient colors={colors.brandGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
+          <WelcomeVideo accessibilityLabel={t.onb.welcome.video} />
         </>
       )}
       {step !== 'welcome' && step !== 'done' && step !== 'blocked' && (
@@ -197,7 +192,14 @@ export default function Onboarding() {
           progress={progress}
           right={
             step === 'secure' ? (
-              <Pressable onPress={() => { tap(); next(); }} hitSlop={12} accessibilityRole="button">
+              <Pressable
+                onPress={() => {
+                  tap();
+                  next();
+                }}
+                hitSlop={12}
+                accessibilityRole="button"
+              >
                 <Text style={{ color: colors.textSecondary, fontWeight: '600' }}>{t.onb.later}</Text>
               </Pressable>
             ) : undefined
@@ -284,19 +286,7 @@ function Header({ onBack, progress, right }: { onBack?: () => void; progress: nu
 }
 
 /** Passo standard: titolo, sottotitolo, contenuto che scorre, bottone fisso in basso. */
-function StepLayout({
-  title,
-  subtitle,
-  art,
-  children,
-  footer,
-}: {
-  title: string;
-  subtitle?: string;
-  art?: ReactNode;
-  children?: ReactNode;
-  footer?: ReactNode;
-}) {
+function StepLayout({ title, subtitle, art, children, footer }: { title: string; subtitle?: string; art?: ReactNode; children?: ReactNode; footer?: ReactNode }) {
   const { colors, typography, spacing } = useTheme();
   return (
     <View style={{ flex: 1 }}>
@@ -341,9 +331,12 @@ function SheetStep({ art, title, note, children }: { art: ReactNode; title: stri
 /** Scelta con breve conferma visiva prima di avanzare. */
 function useAutoAdvance(cb: () => void) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => {
-    if (timer.current) clearTimeout(timer.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+    },
+    [],
+  );
   return () => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(cb, 320);
@@ -352,25 +345,15 @@ function useAutoAdvance(cb: () => void) {
 
 // ——— ON-01 Benvenuto ———
 
-/** Momento di brand: gradiente del logo, mascotte grande, testo bianco (contrasto ≥ 5:1). */
+/** Momento di brand (dec. 245): il video di Gradie riempie lo schermo e sotto restano i due tasti. */
 function Welcome({ ctx }: { ctx: Ctx }) {
-  const { typography, spacing } = useTheme();
+  const { spacing } = useTheme();
   return (
-    <View style={{ flex: 1, padding: spacing.xxl, justifyContent: 'space-between' }}>
-      <FadeUp>
-        <View style={{ alignItems: 'center', gap: spacing.sm, marginTop: spacing.xl }}>
-          <Text style={[typography.title2, { color: '#FFFFFF', letterSpacing: 0.5 }]}>{t.appName}</Text>
-          <Text style={[typography.display, { color: '#FFFFFF', textAlign: 'center' }]}>{t.onb.welcome.title}</Text>
-        </View>
-      </FadeUp>
-      <View style={{ alignItems: 'center' }}>
-        <Mascot size={250} mood="celebrate" accessibilityLabel={t.onb.mascot} />
-      </View>
+    <View style={{ flex: 1, padding: spacing.xxl, justifyContent: 'flex-end' }}>
       <FadeUp delay={250}>
         <View style={{ gap: spacing.md }}>
-          <Text style={[typography.body, { color: '#FFFFFF', textAlign: 'center' }]}>{t.onb.welcome.body}</Text>
-          <Button title={t.onb.welcome.start} appearance="inverse" iconAfter="arrow-forward" onPress={() => ctx.goTo('method')} />
-          <Button title={t.onb.welcome.haveAccount} appearance="inverseSubtle" onPress={() => ctx.goTo('login')} />
+          <Button title={t.onb.welcome.start} appearance="primary" iconAfter="arrow-forward" onPress={() => ctx.goTo('method')} />
+          <Button title={t.onb.welcome.haveAccount} appearance="default" onPress={() => ctx.goTo('login')} />
         </View>
       </FadeUp>
     </View>
@@ -407,7 +390,9 @@ function Birth({ ctx }: { ctx: Ctx }) {
   const yRef = useRef<TextInputRef>(null);
   const filled = a.day.length > 0 && a.month.length > 0 && a.year.length === 4;
   const submit = () => {
-    const d = +a.day, m = +a.month, y = +a.year;
+    const d = +a.day,
+      m = +a.month,
+      y = +a.year;
     const date = new Date(y, m - 1, d);
     if (date.getDate() !== d || date.getMonth() !== m - 1 || y < 1900) {
       warn();
@@ -422,11 +407,7 @@ function Birth({ ctx }: { ctx: Ctx }) {
     ctx.next();
   };
   return (
-    <StepLayout
-      title={t.onb.birth.title}
-      subtitle={t.onb.birth.subtitle}
-      footer={<Button title={t.onb.next} appearance="primary" disabled={!filled} onPress={submit} />}
-    >
+    <StepLayout title={t.onb.birth.title} subtitle={t.onb.birth.subtitle} footer={<Button title={t.onb.next} appearance="primary" disabled={!filled} onPress={submit} />}>
       <View style={{ flexDirection: 'row', gap: spacing.md }}>
         <View style={{ flex: 1 }}>
           <TextField
@@ -589,10 +570,16 @@ function Verify({ ctx }: { ctx: Ctx }) {
       {error && <Text style={[typography.caption, { color: colors.danger, textAlign: 'center' }]}>{t.onb.verify.wrong}</Text>}
       <Text style={[typography.caption, { color: colors.textTertiary, textAlign: 'center' }]}>{t.onb.verify.demoHint}</Text>
       <View style={{ flexDirection: 'row', justifyContent: 'center', gap: spacing.xl }}>
-        <Pressable disabled={left > 0} onPress={() => { tap(); setLeft(30); }} hitSlop={8} accessibilityRole="button">
-          <Text style={[typography.callout, { color: left > 0 ? colors.textTertiary : colors.link }]}>
-            {left > 0 ? t.onb.verify.resendIn(left) : t.onb.verify.resend}
-          </Text>
+        <Pressable
+          disabled={left > 0}
+          onPress={() => {
+            tap();
+            setLeft(30);
+          }}
+          hitSlop={8}
+          accessibilityRole="button"
+        >
+          <Text style={[typography.callout, { color: left > 0 ? colors.textTertiary : colors.link }]}>{left > 0 ? t.onb.verify.resendIn(left) : t.onb.verify.resend}</Text>
         </Pressable>
         <Pressable onPress={ctx.back} hitSlop={8} accessibilityRole="button">
           <Text style={[typography.callout, { color: colors.link }]}>{t.onb.verify.change}</Text>
@@ -613,12 +600,15 @@ function Name({ ctx }: { ctx: Ctx }) {
   }, []);
   const ready = a.firstName.trim().length > 0 && a.lastName.trim().length > 0;
   return (
-    <StepLayout
-      title={t.onb.name.title}
-      subtitle={t.onb.name.subtitle}
-      footer={<Button title={t.onb.next} appearance="primary" disabled={!ready} onPress={() => ctx.next()} />}
-    >
-      <TextField label={t.onb.name.first} value={a.firstName} onChangeText={(v) => set({ firstName: v })} autoComplete="given-name" textContentType="givenName" autoFocus={!fromProvider} />
+    <StepLayout title={t.onb.name.title} subtitle={t.onb.name.subtitle} footer={<Button title={t.onb.next} appearance="primary" disabled={!ready} onPress={() => ctx.next()} />}>
+      <TextField
+        label={t.onb.name.first}
+        value={a.firstName}
+        onChangeText={(v) => set({ firstName: v })}
+        autoComplete="given-name"
+        textContentType="givenName"
+        autoFocus={!fromProvider}
+      />
       <TextField label={t.onb.name.last} value={a.lastName} onChangeText={(v) => set({ lastName: v })} autoComplete="family-name" textContentType="familyName" />
       {fromProvider && <Chip variant="information" icon="checkmark-circle" label={t.onb.name.prefilled} />}
     </StepLayout>
@@ -641,14 +631,7 @@ function Role({ ctx }: { ctx: Ctx }) {
   return (
     <SheetStep art={<OrbitArt icon={pick === 'teacher' ? 'easel-outline' : 'school-outline'} size={220} />} title={t.onb.role.title} note={t.onb.role.note}>
       {opts.map((o) => (
-        <OptionCard
-          key={o.v}
-          title={o.title}
-          desc={o.desc}
-          icon={o.icon}
-          selected={pick === o.v}
-          onPress={() => (pick === o.v ? ctx.next({ role: o.v }) : setPick(o.v))}
-        />
+        <OptionCard key={o.v} title={o.title} desc={o.desc} icon={o.icon} selected={pick === o.v} onPress={() => (pick === o.v ? ctx.next({ role: o.v }) : setPick(o.v))} />
       ))}
     </SheetStep>
   );
@@ -732,8 +715,20 @@ function PathStep({ ctx }: { ctx: Ctx }) {
       title={teacher ? t.onb.path.titleTeacher : t.onb.path.title}
       note={t.onb.path.note}
     >
-      <OptionCard title={t.onb.path.school} desc={t.onb.path.schoolDesc} icon="business-outline" selected={pick === 'superiori'} onPress={() => (pick === 'superiori' ? ctx.next() : setPick('superiori'))} />
-      <OptionCard title={t.onb.path.uni} desc={t.onb.path.uniDesc} icon="library-outline" selected={pick === 'universita'} onPress={() => (pick === 'universita' ? ctx.next() : setPick('universita'))} />
+      <OptionCard
+        title={t.onb.path.school}
+        desc={t.onb.path.schoolDesc}
+        icon="business-outline"
+        selected={pick === 'superiori'}
+        onPress={() => (pick === 'superiori' ? ctx.next() : setPick('superiori'))}
+      />
+      <OptionCard
+        title={t.onb.path.uni}
+        desc={t.onb.path.uniDesc}
+        icon="library-outline"
+        selected={pick === 'universita'}
+        onPress={() => (pick === 'universita' ? ctx.next() : setPick('universita'))}
+      />
     </SheetStep>
   );
 }
@@ -749,9 +744,7 @@ function Institution({ ctx }: { ctx: Ctx }) {
     if (pick && pick !== ctx.a.institutionId) advance();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pick]);
-  const list = demoInstitutions.filter(
-    (i) => i.kind === (ctx.a.path ?? 'superiori') && `${i.name} ${i.city}`.toLowerCase().includes(q.trim().toLowerCase()),
-  );
+  const list = demoInstitutions.filter((i) => i.kind === (ctx.a.path ?? 'superiori') && `${i.name} ${i.city}`.toLowerCase().includes(q.trim().toLowerCase()));
   return (
     <StepLayout title={t.onb.inst.title} subtitle={t.onb.inst.source}>
       <TextField label={t.onb.inst.search} value={q} onChangeText={setQ} placeholder="Es. Galilei, Milano" autoCorrect={false} returnKeyType="search" />
@@ -869,7 +862,14 @@ function Details({ ctx }: { ctx: Ctx }) {
           <SelectPills options={demoTracks} isSelected={(o) => o === a.track} onToggle={(o) => set({ track: o })} />
           {label(t.onb.details.year)}
           <Segmented options={['1', '2', '3', '4', '5']} value={a.classYear} onChange={(v) => set({ classYear: v })} />
-          <TextField label={t.onb.details.section} placeholder={t.onb.details.sectionPh} value={a.section} autoCapitalize="characters" maxLength={3} onChangeText={(v) => set({ section: v })} />
+          <TextField
+            label={t.onb.details.section}
+            placeholder={t.onb.details.sectionPh}
+            value={a.section}
+            autoCapitalize="characters"
+            maxLength={3}
+            onChangeText={(v) => set({ section: v })}
+          />
         </>
       )}
     </StepLayout>
@@ -920,7 +920,14 @@ function Subjects({ ctx }: { ctx: Ctx }) {
     <StepLayout
       title={a.role === 'teacher' ? t.onb.subjects.titleTeacher : t.onb.subjects.title}
       subtitle={t.onb.subjects.subtitle}
-      footer={<Button title={a.subjects.length ? `${t.onb.next} · ${t.onb.subjects.count(a.subjects.length)}` : t.onb.subjects.empty} appearance="primary" disabled={!a.subjects.length} onPress={() => ctx.next()} />}
+      footer={
+        <Button
+          title={a.subjects.length ? `${t.onb.next} · ${t.onb.subjects.count(a.subjects.length)}` : t.onb.subjects.empty}
+          appearance="primary"
+          disabled={!a.subjects.length}
+          onPress={() => ctx.next()}
+        />
+      }
     >
       <SelectPills options={options} isSelected={(o) => a.subjects.includes(o)} onToggle={toggle} />
       <View style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-end' }}>
@@ -993,7 +1000,10 @@ function Summary({ ctx }: { ctx: Ctx }) {
   const { a } = ctx;
   const inst = demoInstitutions.find((i) => i.id === a.institutionId);
   const teacher = a.role === 'teacher';
-  const details = a.path === 'universita' ? [a.course, a.degree, a.classYear && `${a.classYear}° anno`].filter(Boolean).join(' · ') : [a.track, a.classYear && `${a.classYear}ª ${a.section}`.trim()].filter(Boolean).join(' · ');
+  const details =
+    a.path === 'universita'
+      ? [a.course, a.degree, a.classYear && `${a.classYear}° anno`].filter(Boolean).join(' · ')
+      : [a.track, a.classYear && `${a.classYear}ª ${a.section}`.trim()].filter(Boolean).join(' · ');
   const rows: { label: string; value: string; step: Step; badge?: boolean }[] = [
     { label: t.onb.summary.name, value: `${a.firstName} ${a.lastName}`, step: 'name' },
     { label: t.onb.summary.role, value: teacher ? t.onb.role.teacher : t.onb.role.student, step: 'role', badge: true },
@@ -1025,12 +1035,23 @@ function Summary({ ctx }: { ctx: Ctx }) {
     >
       <Card style={{ gap: 0, paddingVertical: spacing.xs }}>
         {rows.map((r, i) => (
-          <View key={r.label} style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.md, borderTopWidth: i ? 1 : 0, borderTopColor: colors.border }}>
+          <View
+            key={r.label}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.md, borderTopWidth: i ? 1 : 0, borderTopColor: colors.border }}
+          >
             <View style={{ flex: 1, gap: 2 }}>
               <Text style={[typography.overline, { color: colors.textTertiary }]}>{r.label}</Text>
               {r.badge ? <Chip variant="information" label={r.value} /> : <Text style={[typography.callout, { color: colors.text, fontWeight: '400' }]}>{r.value}</Text>}
             </View>
-            <Pressable onPress={() => { tap(); ctx.editFrom(r.step); }} hitSlop={10} accessibilityRole="button" accessibilityLabel={`${t.onb.summary.edit} ${r.label}`}>
+            <Pressable
+              onPress={() => {
+                tap();
+                ctx.editFrom(r.step);
+              }}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel={`${t.onb.summary.edit} ${r.label}`}
+            >
               <Text style={[typography.callout, { color: colors.link }]}>{t.onb.summary.edit}</Text>
             </Pressable>
           </View>
@@ -1092,7 +1113,15 @@ function Login({ ctx }: { ctx: Ctx }) {
         />
       }
     >
-      <TextField label={t.onb.creds.email} keyboardType="email-address" autoCapitalize="none" autoComplete="email" textContentType="username" value={email} onChangeText={setEmail} />
+      <TextField
+        label={t.onb.creds.email}
+        keyboardType="email-address"
+        autoCapitalize="none"
+        autoComplete="email"
+        textContentType="username"
+        value={email}
+        onChangeText={setEmail}
+      />
       <TextField label={t.onb.creds.password} secureTextEntry autoComplete="current-password" textContentType="password" value={pwd} onChangeText={setPwd} />
       <Pressable hitSlop={8} accessibilityRole="link" onPress={tap}>
         <Text style={[typography.callout, { color: colors.link }]}>{t.onb.login.forgot}</Text>

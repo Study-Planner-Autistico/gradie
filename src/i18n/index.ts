@@ -37,6 +37,7 @@ const it = {
       body: 'Orario, compiti, voti e appunti, organizzati per scuola o università.',
       start: 'Inizia',
       haveAccount: 'Ho già un account',
+      video: 'Gradie ti saluta',
     },
     birth: {
       title: 'Quando sei nato?',
@@ -1090,6 +1091,7 @@ const en: Dict = {
       body: 'Timetable, tasks, grades and notes, organized by school or university.',
       start: 'Get started',
       haveAccount: 'I already have an account',
+      video: 'Gradie says hello',
     },
     birth: {
       title: 'When were you born?',

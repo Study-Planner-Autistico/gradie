@@ -417,6 +417,40 @@ function Dots({ colors: list, ring }: { colors: string[]; ring: string }) {
   );
 }
 
+/** Domenica di Pasqua (calendario gregoriano, algoritmo di Meeus/Jones/Butcher). */
+function easter(year: number) {
+  const a = year % 19;
+  const b = Math.floor(year / 100);
+  const c = year % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31);
+  const day = ((h + l - 7 * m + 114) % 31) + 1;
+  return new Date(year, month - 1, day);
+}
+
+/**
+ * Feste nazionali italiane (dec. 244), per ogni anno: Capodanno, Epifania, Pasqua e Pasquetta, Liberazione, Festa del
+ * lavoro, Festa della Repubblica, Ferragosto, San Francesco (festa nazionale dal 2026), Ognissanti, Immacolata, Natale
+ * e Santo Stefano. Le feste locali (patrono) non ci sono.
+ */
+const FIXED_HOLIDAYS = ['1-1', '1-6', '4-25', '5-1', '6-2', '8-15', '11-1', '12-8', '12-25', '12-26'];
+export function isHoliday(d: Date) {
+  const y = d.getFullYear();
+  const md = `${d.getMonth() + 1}-${d.getDate()}`;
+  if (FIXED_HOLIDAYS.includes(md)) return true;
+  if (md === '10-4' && y >= 2026) return true;
+  const e = easter(y);
+  return sameDay(d, e) || sameDay(d, addDays(e, 1));
+}
+
 const CELL = 60;
 const startOfMonth = (d: Date) => new Date(d.getFullYear(), d.getMonth(), 1);
 const addMonths = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth() + n, 1);
@@ -645,6 +679,8 @@ export function CalendarSheet({
               if (!d) return <View key={`e${i}`} style={{ width: '14.2857%', height: CELL }} />;
               const isSel = sameDay(d, selected);
               const isToday = sameDay(d, today);
+              // Giorni rossi (dec. 243-244): sabato, domenica e le feste hanno il numero rosso, come nella settimana (dec. 204).
+              const red = d.getDay() === 0 || d.getDay() === 6 || isHoliday(d) || itemsOf(d).some((it) => it.kind === 'holiday');
               return (
                 <Pressable
                   key={d.getDate()}
@@ -658,7 +694,7 @@ export function CalendarSheet({
                   style={{ width: '14.2857%', height: CELL, alignItems: 'center', gap: spacing.xxs }}
                 >
                   <View style={{ width: layout.dayCell, height: layout.dayCell, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: isSel ? colors.accent : 'transparent' }}>
-                    <Text style={[typography.stat, { fontSize: 20, color: isSel ? colors.onAccent : isToday ? colors.accent : colors.text }]}>{d.getDate()}</Text>
+                    <Text style={[typography.stat, { fontSize: 20, color: isSel ? colors.onAccent : isToday ? colors.accent : red ? colors.danger : colors.text }]}>{d.getDate()}</Text>
                   </View>
                   <Dots colors={dotsFor(d)} ring={colors.surfaceOverlay} />
                 </Pressable>

@@ -1,3 +1,4 @@
+import { useVideoPlayer, VideoView } from 'expo-video';
 import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { AccessibilityInfo, Animated, Easing, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useTheme, type TintName } from '../theme';
@@ -8,11 +9,40 @@ import { Icon, type IconName } from './icons';
 function useReducedMotion() {
   const [r, setR] = useState(false);
   useEffect(() => {
-    AccessibilityInfo.isReduceMotionEnabled().then(setR).catch(() => {});
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then(setR)
+      .catch(() => {});
     const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', setR);
     return () => sub.remove();
   }, []);
   return r;
+}
+
+/**
+ * Video di benvenuto (dec. 245): riempie lo schermo, parte da solo senza audio, una volta sola, e resta
+ * sull'ultimo fotogramma. Con "Riduci movimento" non parte e resta sul primo.
+ */
+export function WelcomeVideo({ accessibilityLabel }: { accessibilityLabel: string }) {
+  const reduced = useReducedMotion();
+  const player = useVideoPlayer(require('../../assets/onboarding/benvenuto.mp4'), (p) => {
+    p.loop = false;
+    p.muted = true;
+  });
+  useEffect(() => {
+    if (reduced) player.pause();
+    else player.play();
+  }, [player, reduced]);
+  return (
+    <View style={StyleSheet.absoluteFill} accessible accessibilityRole="image" accessibilityLabel={accessibilityLabel}>
+      <VideoView
+        player={player}
+        nativeControls={false}
+        contentFit="cover"
+        allowsPictureInPicture={false}
+        style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%' }}
+      />
+    </View>
+  );
 }
 
 const bezier = (b: readonly [number, number, number, number]) => Easing.bezier(b[0], b[1], b[2], b[3]);
@@ -73,11 +103,7 @@ export function FadeUp({ delay = 0, children }: { delay?: number; children: Reac
   useEffect(() => {
     Animated.timing(v, { toValue: 1, duration: motion.xxlong, delay, easing: bezier(motion.easeOutExpo), useNativeDriver: true }).start();
   }, [v, delay, motion]);
-  return (
-    <Animated.View style={{ opacity: v, transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) }] }}>
-      {children}
-    </Animated.View>
-  );
+  return <Animated.View style={{ opacity: v, transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) }] }}>{children}</Animated.View>;
 }
 
 const ORBIT_TINTS: TintName[] = ['lesson', 'appointment', 'activity', 'official'];
@@ -165,19 +191,7 @@ export function OrbitArt({
 }
 
 /** Opzione grande a scelta singola (pannello di scelta, DESIGN.md §5.13). */
-export function OptionCard({
-  title,
-  desc,
-  icon,
-  selected,
-  onPress,
-}: {
-  title: string;
-  desc?: string;
-  icon?: IconName;
-  selected?: boolean;
-  onPress: () => void;
-}) {
+export function OptionCard({ title, desc, icon, selected, onPress }: { title: string; desc?: string; icon?: IconName; selected?: boolean; onPress: () => void }) {
   const { colors, typography, radius, spacing } = useTheme();
   return (
     <Pressable
@@ -202,7 +216,16 @@ export function OptionCard({
       })}
     >
       {icon && (
-        <View style={{ width: 40, height: 40, borderRadius: radius.lg, backgroundColor: selected ? colors.surface : colors.surfaceMuted, alignItems: 'center', justifyContent: 'center' }}>
+        <View
+          style={{
+            width: 40,
+            height: 40,
+            borderRadius: radius.lg,
+            backgroundColor: selected ? colors.surface : colors.surfaceMuted,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
           <Icon name={icon} size={20} color={selected ? colors.accent : colors.textSecondary} />
         </View>
       )}
@@ -265,9 +288,7 @@ export function CodeInput({ value, onChange, error, label }: { value: string; on
   }, []);
   useEffect(() => {
     if (!error) return;
-    Animated.sequence(
-      [8, -8, 6, -6, 0].map((x) => Animated.timing(shake, { toValue: x, duration: 50, useNativeDriver: true })),
-    ).start();
+    Animated.sequence([8, -8, 6, -6, 0].map((x) => Animated.timing(shake, { toValue: x, duration: 50, useNativeDriver: true }))).start();
   }, [error, shake]);
   return (
     <Pressable onPress={() => ref.current?.focus()} accessibilityLabel={label}>
@@ -346,15 +367,7 @@ export function Segmented({ options, value, onChange }: { options: string[]; val
 }
 
 /** Pill selezionabili (indirizzo, materie, tipo). */
-export function SelectPills({
-  options,
-  isSelected,
-  onToggle,
-}: {
-  options: string[];
-  isSelected: (o: string) => boolean;
-  onToggle: (o: string) => void;
-}) {
+export function SelectPills({ options, isSelected, onToggle }: { options: string[]; isSelected: (o: string) => boolean; onToggle: (o: string) => void }) {
   const { colors, typography, radius, spacing } = useTheme();
   return (
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
@@ -452,10 +465,10 @@ export function FakeQr({ size = 168 }: { size?: number }) {
     if (finder(0, 0) || finder(n - 7, 0) || finder(0, n - 7)) {
       const lx = x % (n - 7) === 0 || x === 6 || x === n - 1;
       const ly = y % (n - 7) === 0 || y === 6 || y === n - 1;
-      const inner = (x >= 2 && x <= 4 && (y >= 2 && y <= 4 || y >= n - 5 && y <= n - 3)) || (x >= n - 5 && x <= n - 3 && y >= 2 && y <= 4);
+      const inner = (x >= 2 && x <= 4 && ((y >= 2 && y <= 4) || (y >= n - 5 && y <= n - 3))) || (x >= n - 5 && x <= n - 3 && y >= 2 && y <= 4);
       return lx || ly || inner;
     }
-    return ((x * 7 + y * 13 + x * y) % 5) < 2;
+    return (x * 7 + y * 13 + x * y) % 5 < 2;
   };
   return (
     <View style={{ padding: 12, backgroundColor: '#FFFFFF', borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border }}>
