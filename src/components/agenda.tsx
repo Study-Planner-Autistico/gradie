@@ -93,7 +93,7 @@ export function DayStrip({
                   {d.toLocaleDateString(locale, { weekday: 'short' }).replace('.', '')}
                 </Text>
               </View>
-              <View style={{ height: layout.iconButton, alignItems: 'center', justifyContent: 'center' }}>
+              <View style={{ minHeight: layout.iconButton, alignItems: 'center', justifyContent: 'center' }}>
                 <Text style={[typography.stat, { color: number }]}>{d.getDate()}</Text>
               </View>
             </View>
@@ -114,7 +114,7 @@ function EventCard({ item, onPress }: { item: DemoAgendaItem; onPress?: () => vo
   const line = (icon: IconName, text: string) => (
     <View style={[styles.row, { gap: spacing.xs }]}>
       <Icon name={icon} size={14} color={colors.textTertiary} />
-      <Text style={[typography.time, { flex: 1, color: colors.textSecondary }]} numberOfLines={1}>
+      <Text style={[typography.time, { flex: 1, color: colors.textSecondary }]}>
         {text}
       </Text>
     </View>
@@ -136,7 +136,7 @@ function EventCard({ item, onPress }: { item: DemoAgendaItem; onPress?: () => vo
         <Icon name={KIND_ICON[item.kind]} size={20} color={tint.fg} />
       </View>
       <View style={{ flex: 1, gap: spacing.xxs }}>
-        <Text style={[typography.headline, { color: colors.text }]} numberOfLines={2}>
+        <Text style={[typography.headline, { color: colors.text }]}>
           {item.title}
         </Text>
         {line('time', time)}
@@ -165,7 +165,7 @@ function useNow() {
  * Fra un orario e l'altro sempre GAP_DOTS pallini (dec. 206), mai sotto le pillole: verdi se quel momento è passato, grigi se no.
  * Solo gli eventi con orario.
  */
-export function DayTimeline<T extends DemoAgendaItem>({ items, day, onOpen }: { items: T[]; day: Date; onOpen?: (item: T) => void }) {
+export function DayTimeline<T extends DemoAgendaItem>({ items, day, onOpen, onAddAt }: { items: T[]; day: Date; onOpen?: (item: T) => void; onAddAt?: (start: string, end: string) => void }) {
   const { colors, typography, spacing, radius } = useTheme();
   const now = useNow();
   const [centers, setCenters] = useState<number[]>([]);
@@ -177,7 +177,7 @@ export function DayTimeline<T extends DemoAgendaItem>({ items, day, onOpen }: { 
   const t0 = new Date(now).setHours(0, 0, 0, 0);
   const nowMin = d0 < t0 ? Infinity : d0 > t0 ? -Infinity : now.getHours() * 60 + now.getMinutes();
 
-  const ready = centers.length === timed.length && centers.every((c) => c !== undefined);
+  const ready = timed.length > 0 && centers.length === timed.length && centers.every((c) => c !== undefined);
   // Riga dell'impegno in corso: sulla linea, al posto dell'orario, la pillola "Ora" che scende col tempo (dec. 195).
   const liveIdx = timed.findIndex((it, i) => nowMin >= starts[i] && nowMin < minutes(it.end!));
   const liveP = liveIdx >= 0 ? Math.max(0, Math.min(1, (nowMin - starts[liveIdx]) / (minutes(timed[liveIdx].end!) - starts[liveIdx]))) : 0;
@@ -210,6 +210,16 @@ export function DayTimeline<T extends DemoAgendaItem>({ items, day, onOpen }: { 
   const lastI = timed.length - 1;
   const sunsetTop = ready ? railAt(lastI).y + PILL_HALF + EDGE_GAP + 6 : 0;
   const lastBottom = ready ? centers[lastI] + (heights[lastI] ?? 0) / 2 : 0;
+  const formatTime = (min: number) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+  const addSlot = (time: string, boundary: number) => (
+    <Pressable
+      onPress={() => onAddAt?.(time, formatTime(Math.min(minutes(time) + 60, boundary, 23 * 60 + 59)))}
+      accessibilityRole="button"
+      style={{ minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: spacing.md }}
+    >
+      <Text style={[typography.caption, { color: colors.link }]}>{t.studyFlow.addAt} {time}</Text>
+    </Pressable>
+  );
 
   return (
     <View style={{ gap: spacing.md, paddingTop: EDGE, paddingBottom: ready ? Math.max(0, sunsetTop + EDGE_ICON - lastBottom) : EDGE }}>
@@ -229,6 +239,7 @@ export function DayTimeline<T extends DemoAgendaItem>({ items, day, onOpen }: { 
           style={{ position: 'absolute', left: RAIL / 2 - DOT / 2, top: y - DOT / 2, width: DOT, height: DOT, borderRadius: DOT / 2, backgroundColor: on ? NOW_GREEN : colors.textDisabled }}
         />
       ))}
+      {onAddAt && starts[0] > 8 * 60 && <View style={{ marginLeft: RAIL }}>{addSlot('08:00', starts[0])}</View>}
       {timed.map((item, i) => {
         const reached = nowMin >= starts[i];
         // Impegno in corso: al posto dell'orario la colonna di pallini verdi con "Ora" (dec. 195).
@@ -271,7 +282,12 @@ export function DayTimeline<T extends DemoAgendaItem>({ items, day, onOpen }: { 
               </View>
             </View>
             )}
-            <EventCard item={item} onPress={onOpen ? () => onOpen(item) : undefined} />
+            <View style={{ flex: 1 }}>
+              <EventCard item={item} onPress={onOpen ? () => onOpen(item) : undefined} />
+              {onAddAt && endMin < Math.min(23 * 60 + 59, starts[i + 1] ?? Infinity) && !timed.slice(0, i).some((other) => minutes(other.end!) > endMin) && (
+                addSlot(item.end!, starts[i + 1] ?? Infinity)
+              )}
+            </View>
           </View>
         );
       })}
@@ -342,7 +358,9 @@ export function CalendarSheet({
   onClose,
   itemsOf,
   dotsFor,
+  onAddDay,
 }: {
+  onAddDay: (day: Date) => void;
   visible: boolean;
   selected: Date;
   onClose: () => void;
@@ -578,6 +596,9 @@ export function CalendarSheet({
           {`${cap(day.toLocaleDateString(locale, { weekday: 'long' }))}, ${day.toLocaleDateString(locale, { month: 'long', year: 'numeric' })}`}
         </Text>
       </View>
+      <Pressable accessibilityRole="button" onPress={() => onAddDay(day)} style={{ minHeight: 44, justifyContent: 'center' }}>
+        <Text style={[typography.callout, { color: colors.link }]}>{t.agenda.add}</Text>
+      </Pressable>
       {itemsOf(day).length === 0 ? <EmptyState icon="sunny" message={t.agenda.empty} /> : <DayTimeline items={itemsOf(day)} day={day} />}
     </>
   );

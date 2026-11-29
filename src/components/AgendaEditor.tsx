@@ -8,6 +8,7 @@ import {
   addDaysYmd,
   addItems,
   conflictsOf,
+  isDeadlineComplete,
   fromMin,
   fromYmd,
   getAgenda,
@@ -116,7 +117,7 @@ function ToggleRow({ label, detail, value, onChange }: { label: string; detail?:
   );
 }
 
-export type EditorTarget = { mode: 'new'; date: string; type?: FormType } | { mode: 'edit'; occ: Occurrence };
+export type EditorTarget = { mode: 'new'; date: string; type?: FormType; start?: string; end?: string } | { mode: 'edit'; occ: Occurrence };
 
 /**
  * Nuovo impegno (pulsante +) o modifica (tocco su una card): si vede subito nel giorno scelto (dec. 186).
@@ -136,11 +137,12 @@ export function AgendaEditor({ target, onClose, onSaved, onImport }: { target: E
   const [meta, setMeta] = useState(editing?.meta ?? '');
   const [date, setDate] = useState(editing ? editing.date : target.mode === 'new' ? target.date : '');
   const [timed, setTimed] = useState(editing ? !!editing.start : type !== 'deadline');
-  const [start, setStart] = useState(editing?.start ?? '15:00');
-  const [end, setEnd] = useState(editing?.end ?? '16:00');
+  const initialStart = editing?.start ?? (target.mode === 'new' ? target.start : undefined);
+  const [start, setStart] = useState(initialStart ?? '15:00');
+  const [end, setEnd] = useState(editing?.end ?? (target.mode === 'new' ? target.end : undefined) ?? '16:00');
   const [repeat, setRepeat] = useState(editing ? !!series?.repeat : type === 'lesson');
   const [until, setUntil] = useState(series?.repeat?.until ?? semesterEnd(fromYmd(date)));
-  const [onlyThis, setOnlyThis] = useState(false);
+  const [onlyThis, setOnlyThis] = useState(!!editing?.recurring);
   const [err, setErr] = useState<string | undefined>();
   // Un selettore aperto alla volta (giorno, inizio, fine, fino al, avviso), come nel Calendario di Apple.
   const [picker, setPicker] = useState<'date' | 'start' | 'end' | 'until' | 'alert' | null>(null);
@@ -211,6 +213,7 @@ export function AgendaEditor({ target, onClose, onSaved, onImport }: { target: E
       ...(withTime ? { start, end } : {}),
       date: candidate.date,
       ...(candidate.repeat ? { repeat: candidate.repeat } : {}),
+      ...(editing?.completedDates ? { completedDates: seriesEdit ? editing.completedDates : isDeadlineComplete(editing) ? [date] : [] } : {}),
       ...(editing?.imported ? { imported: editing.imported } : {}),
       ...(alert !== undefined ? { alert } : {}),
     };
@@ -364,7 +367,17 @@ export function AgendaEditor({ target, onClose, onSaved, onImport }: { target: E
         )}
       </View>
 
-      {isSeries && <ToggleRow label={E.onlyThis} detail={E.onlyThisDetail} value={onlyThis} onChange={setOnlyThis} />}
+      {isSeries && (
+        <View style={{ gap: spacing.sm }}>
+          <Label>{`${t.studyFlow.scope} · ${dayLabel(editing!.date)}`}</Label>
+          <Pills
+            label={t.studyFlow.scope}
+            value={onlyThis ? 'single' : 'series'}
+            options={[{ v: 'single', label: t.studyFlow.thisOccurrence }, { v: 'series', label: t.studyFlow.entireSeries }]}
+            onChange={(value) => setOnlyThis(value === 'single')}
+          />
+        </View>
+      )}
       {canRepeat && !onlyThis && <ToggleRow label={E.repeat} detail={E.repeatDetail} value={repeat} onChange={setRepeat} />}
       {willRepeat && (
         <View style={{ gap: spacing.sm }}>

@@ -7,9 +7,10 @@ import { AddCard, CoverCard, downloadNotebook, ItemMenu, NotebookCover, Notebook
 import { SortableGrid } from '../../components/SortableGrid';
 import { registerTabScreen, TabSwipe } from '../../components/TabSwipe';
 import { showUndo } from '../../components/UndoToast';
+import { Deadlines } from '../../components/Deadlines';
 import { Glass } from '../../components/Glass';
 import { tap } from '../../components/haptics';
-import { Chip, IconButton, Screen, type IconName } from '../../components/ui';
+import { Button, Chip, EmptyState, Screen, type IconName } from '../../components/ui';
 import { updateSettings, useSettings } from '../../state/settings';
 import { t } from '../../i18n';
 import { NO_SUBJECT, renameNotebook, restoreNotebook, setBookSort, type SortMode, sheetsOf, sortBooks, trashNotebook, useOrder, useSheets } from '../../state/notebooks';
@@ -41,6 +42,7 @@ function AttivitaScreen() {
   const [editing, setEditing] = useState<Notebook | 'new' | null>(null);
   const [dragging, setDragging] = useState(false);
   const [listW, setListW] = useState(0);
+  const [showDeadlines, setShowDeadlines] = useState(false);
 
   const bookOf = (subject: string, label: string, look: NotebookLook): Notebook => {
     const list = sheetsOf(sheets, subject);
@@ -138,9 +140,27 @@ function AttivitaScreen() {
           ))}
         </View>
 
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: showDeadlines }}
+          onPress={() => setShowDeadlines((visible) => !visible)}
+          style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}
+        >
+          <Icon name="flag" size={20} color={colors.heading} />
+          <Text style={[typography.title2, { flex: 1, color: colors.heading }]}>{t.studyFlow.deadlines}</Text>
+          <Icon name={showDeadlines ? 'chevron-up' : 'chevron-down'} size={18} color={colors.heading} />
+        </Pressable>
+        {showDeadlines && <Deadlines />}
+
+        {books.length === 0 && !others && (
+          <>
+            <EmptyState icon="book-add" message={t.studyFlow.noBooks} />
+            <Button title={t.activitiesHub.newBook} onPress={() => setEditing('new')} />
+          </>
+        )}
         {/* Tenendo premuto un quaderno lo si trascina in un altro posto (dec. 146). */}
         <View onLayout={(e) => setListW(e.nativeEvent.layout.width)}>
-          {bookW > 0 && (
+          {bookW > 0 && (books.length > 0 || others) && (
             <SortableGrid
               items={books}
               keyOf={(b) => b.subject}

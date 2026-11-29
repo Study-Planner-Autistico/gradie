@@ -22,8 +22,8 @@ export function FloatingTabBar({ state, emitter, navigateToTab }: BottomTabBarPr
   // Stesso velo nero della Home (SideMenu: 0 → 0.55).
   const dim = menuProgress.interpolate({ inputRange: [0, 1], outputRange: [0, 0.55] });
   return (
-    <Animated.View pointerEvents={menuOpen ? 'none' : 'box-none'} style={[styles.wrap, { bottom: Math.max(insets.bottom, 12), transform: [{ translateX: shift }] }]}>
-      <Glass style={[styles.bar, { borderRadius: radius.pill }]}>
+    <Animated.View accessibilityElementsHidden={menuOpen} importantForAccessibility={menuOpen ? "no-hide-descendants" : "auto"} pointerEvents={menuOpen ? 'none' : 'box-none'} style={[styles.wrap, { bottom: Math.max(insets.bottom, 12), transform: [{ translateX: shift }] }]}>
+      <Glass style={[styles.bar, { borderRadius: radius.pill, maxWidth: width }]}>
         {state.routes.map((route, i) => {
           const cfg = TABS.find((x) => x.name === route.name);
           if (!cfg) return null;
@@ -40,7 +40,7 @@ export function FloatingTabBar({ state, emitter, navigateToTab }: BottomTabBarPr
               accessibilityRole="tab"
               accessibilityState={{ selected: focused }}
               accessibilityLabel={cfg.label}
-              style={[styles.item, { borderRadius: radius.pill, backgroundColor: focused ? colors.selected : 'transparent' }]}
+              style={[styles.item, { width: Math.min(60, Math.max(44, (width - 20) / TABS.length)), borderRadius: radius.pill, backgroundColor: focused ? colors.selected : 'transparent' }]}
             >
               <Icon name={focused ? cfg.iconActive : cfg.icon} size={24} color={fg} strokeWidth={focused ? 2.5 : 2} />
             </Pressable>
@@ -59,5 +59,5 @@ const styles = StyleSheet.create({
     padding: 6,
     gap: 2,
   },
-  item: { width: 60, height: 48, alignItems: 'center', justifyContent: 'center' },
+  item: { height: 48, alignItems: 'center', justifyContent: 'center' },
 });

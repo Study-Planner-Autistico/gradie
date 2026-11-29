@@ -1,11 +1,13 @@
+import { useLocalSearchParams } from 'expo-router';
+import Animated, { FadeIn, FadeInLeft, FadeInRight, useReducedMotion } from 'react-native-reanimated';
 import { useEffect, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { CalendarSheet, DayStrip, DayTimeline } from '../../components/agenda';
 import { COVER_SWATCH } from '../../components/coverArt';
 import { tap } from '../../components/haptics';
-import { EmptyState, Screen } from '../../components/ui';
+import { Button, EmptyState, Screen } from '../../components/ui';
 import { AgendaEditor, ImportSheet, UntimedSheet, type EditorTarget } from '../../components/AgendaEditor';
-import { fromYmd, occurrencesOn, useAgenda, ymd, type Occurrence } from '../../state/agenda';
+import { addDaysYmd, fromYmd, occurrencesOn, useAgenda, ymd, type Occurrence } from '../../state/agenda';
 import { t } from '../../i18n';
 import { subjectLook, useSubjectLooks, useSubjects } from '../../state/subjects';
 import { useTheme } from '../../theme';
@@ -15,15 +17,33 @@ import { enableReminders, syncReminders, useReminderPermission } from '../../sta
 
 /** Agenda (modulo 02 §5 AG-01): sette giorni con quello scelto al centro e gli eventi in verticale (dec. 151). */
 function AgendaScreen() {
+  const { date, event, request } = useLocalSearchParams<{ date?: string; event?: string; request?: string }>();
+  const requestedDate = date && /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(fromYmd(date).getTime()) ? date : undefined;
+  return <AgendaDay key={request ?? requestedDate ?? 'today'} initialDate={requestedDate} initialEvent={event} />;
+}
+
+function AgendaDay({ initialDate, initialEvent }: { initialDate?: string; initialEvent?: string }) {
   const { colors, typography, spacing, layout, radius } = useTheme();
   const subjects = useSubjects();
   const looks = useSubjectLooks();
-  const [selected, setSelected] = useState(new Date());
+  const [selected, setSelected] = useState(() => initialDate ? fromYmd(initialDate) : new Date());
+  const [direction, setDirection] = useState(0);
+  const reduceMotion = useReducedMotion();
+  const select = (next: Date) => {
+    const previous = ymd(selected);
+    const upcoming = ymd(next);
+    if (previous === upcoming) return;
+    setDirection(upcoming === addDaysYmd(previous, 1) ? 1 : upcoming === addDaysYmd(previous, -1) ? -1 : 0);
+    setSelected(next);
+  };
+  const agenda = useAgenda();
   const [calendarOpen, setCalendarOpen] = useState(false);
-  const [editor, setEditor] = useState<EditorTarget | null>(null);
+  const [editor, setEditor] = useState<EditorTarget | null>(() => {
+    const occurrence = initialDate && initialEvent && occurrencesOn(agenda, initialDate).find((item) => item.id === initialEvent);
+    return occurrence ? { mode: 'edit', occ: occurrence } : null;
+  });
   const [untimedOpen, setUntimedOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
-  const agenda = useAgenda();
   // Promemoria (dec. 195): con il permesso, una notifica all'inizio di ogni impegno; si riprogrammano a ogni modifica.
   const reminders = useReminderPermission();
   useEffect(() => {
@@ -32,7 +52,7 @@ function AgendaScreen() {
   // Impegni salvati (dec. 186): sulla linea quelli con orario; quelli senza in un riepilogo del giorno.
   const allOf = (d: Date) => occurrencesOn(agenda, ymd(d));
   const itemsOf = (d: Date) => allOf(d).filter((i) => i.start);
-  const items = itemsOf(selected);
+  const items = itemsOf(selected).filter((item) => item.end);
   const untimed = allOf(selected).filter((i) => !i.start);
   const isToday = ymd(selected) === ymd(new Date());
   const day = ymd(selected);
@@ -43,7 +63,7 @@ function AgendaScreen() {
   const saved = (date: string) => {
     setEditor(null);
     // Il risultato si vede subito: l'Agenda va sul giorno dell'impegno.
-    setSelected(fromYmd(date));
+    select(fromYmd(date));
   };
   const bar = ({ pressed }: { pressed: boolean }) => ({
     width: layout.iconButton,
@@ -82,7 +102,7 @@ function AgendaScreen() {
               <Pressable
                 onPress={() => {
                   tap();
-                  setSelected(new Date());
+                  select(new Date());
                 }}
                 hitSlop={6}
                 accessibilityRole="button"
@@ -113,8 +133,9 @@ function AgendaScreen() {
           {t.agenda.title}
         </Text>
       </View>
-      <DayStrip selected={selected} onSelect={setSelected} dotsFor={dotsFor} />
+      <DayStrip selected={selected} onSelect={select} dotsFor={dotsFor} />
       {(reminders === 'undetermined' || reminders === 'denied') && <ReminderCard denied={reminders === 'denied'} />}
+      <Animated.View key={day} entering={reduceMotion ? undefined : (direction > 0 ? FadeInRight : direction < 0 ? FadeInLeft : FadeIn).duration(250)} style={{ gap: spacing.md }}>
       {/* Scadenze e impegni senza orario del giorno: un riepilogo a parte, aperto da qui (dec. 186). */}
       {untimed.length > 0 && (
         <Pressable
@@ -131,11 +152,15 @@ function AgendaScreen() {
           <Icon name="chevron" size={16} color={colors.tints.activity.fg} />
         </Pressable>
       )}
-      {items.length === 0 ? (
-        <EmptyState icon="sunny-outline" message={t.agenda.empty} />
+      {items.length > 0 ? (
+        <DayTimeline items={items} day={selected} onOpen={open} onAddAt={(start, end) => setEditor({ mode: 'new', date: day, start, end })} />
       ) : (
-        <DayTimeline items={items} day={selected} onOpen={open} />
+        <>
+          {untimed.length === 0 && <EmptyState icon="sunny-outline" message={t.agenda.empty} />}
+          <Button title={t.agenda.add} onPress={() => setEditor({ mode: 'new', date: day })} />
+        </>
       )}
+      </Animated.View>
       <Text style={[typography.caption, { color: colors.textTertiary }]}>{t.demo}</Text>
     </Screen>
     {/* Fuori dalla lista della pagina: dentro, la ScrollView si prendeva i trascinamenti della card (dec. 164). */}
@@ -145,6 +170,11 @@ function AgendaScreen() {
       onClose={() => setCalendarOpen(false)}
       itemsOf={itemsOf}
       dotsFor={dotsFor}
+      onAddDay={(date) => {
+        setCalendarOpen(false);
+        select(date);
+        setEditor({ mode: 'new', date: ymd(date) });
+      }}
     />
     {editor && <AgendaEditor target={editor} onClose={() => setEditor(null)} onSaved={saved} onImport={() => { setEditor(null); setImportOpen(true); }} />}
     {untimedOpen && !editor && (
@@ -177,7 +207,7 @@ function ReminderCard({ denied }: { denied: boolean }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 40, paddingLeft: spacing.md, paddingRight: 4, borderRadius: radius.pill, backgroundColor: bg }}>
       <Icon name="bell" size={18} color={colors.link} />
-      <Text numberOfLines={1} style={[typography.callout, { flex: 1, color: fg, fontWeight: '600' }]}>
+      <Text style={[typography.callout, { flex: 1, color: fg, fontWeight: '600' }]}>
         {R.title}
         <Text style={{ fontWeight: '400' }}>{` · ${R.detail}`}</Text>
       </Text>
@@ -188,7 +218,7 @@ function ReminderCard({ denied }: { denied: boolean }) {
         }}
         accessibilityRole="button"
         accessibilityLabel={`${R.title}: ${R.detail}`}
-        style={({ pressed }) => ({ height: 32, paddingHorizontal: spacing.md, borderRadius: radius.pill, justifyContent: 'center', backgroundColor: fg, opacity: pressed ? 0.75 : 1 })}
+        style={({ pressed }) => ({ minHeight: 44, maxWidth: '45%', paddingHorizontal: spacing.md, borderRadius: radius.pill, justifyContent: 'center', backgroundColor: fg, opacity: pressed ? 0.75 : 1 })}
       >
         <Text style={[typography.callout, { color: colors.onAccent, fontWeight: '700' }]}>{denied ? R.openSettings : R.enable}</Text>
       </Pressable>

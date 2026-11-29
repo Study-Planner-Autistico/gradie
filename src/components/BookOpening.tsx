@@ -24,12 +24,14 @@ const EXIT_AT = FLIP_AT + LEAVES * FLIP_GAP + 520;
 const EXIT_MS = 380;
 const COVER_SPRING = { damping: 15, stiffness: 110, mass: 1 };
 const TURN_SPRING = { damping: 11, stiffness: 80, mass: 1 };
+const openedBooks = new Set<string>();
 const LEAF_SPRING = { damping: 14, stiffness: 95, mass: 0.8 };
 
-export function BookOpening({ look, name }: { look: NotebookLook; name: string }) {
+export function BookOpening({ look, name, bookId }: { look: NotebookLook; name: string; bookId: string }) {
   const { colors } = useTheme();
   const { width: sw, height: sh } = useWindowDimensions();
   const reduce = useReducedMotion();
+  const [quick] = useState(() => openedBooks.has(bookId));
   const [done, setDone] = useState(reduce);
 
   const lift = useSharedValue(0); // il libro chiuso si solleva
@@ -50,7 +52,14 @@ export function BookOpening({ look, name }: { look: NotebookLook; name: string }
   const fit = portrait ? Math.min((sw * 0.84) / H, (sh * 0.66) / (2 * W)) : Math.min((sw * 0.76) / (2 * W), (sh * 0.7) / H);
 
   useEffect(() => {
+    openedBooks.add(bookId);
     if (reduce) return;
+    if (quick) {
+      open.value = withTiming(1, { duration: 260, easing: Easing.out(Easing.cubic) });
+      out.value = withDelay(170, withTiming(1, { duration: 150 }));
+      const timer = setTimeout(() => setDone(true), 340);
+      return () => clearTimeout(timer);
+    }
     lift.value = withSpring(1, { damping: 14, stiffness: 140 });
     open.value = withDelay(OPEN_AT, withSpring(1, COVER_SPRING));
     turn.value = withDelay(OPEN_AT + 60, withSpring(1, TURN_SPRING));
@@ -60,7 +69,7 @@ export function BookOpening({ look, name }: { look: NotebookLook; name: string }
     out.value = withDelay(EXIT_AT, withTiming(1, { duration: EXIT_MS, easing: Easing.in(Easing.cubic) }));
     const timer = setTimeout(() => setDone(true), EXIT_AT + EXIT_MS + 40);
     return () => clearTimeout(timer);
-  }, [reduce, lift, open, turn, out, l0, l1, l2, l3, l4]);
+  }, [bookId, quick, reduce, lift, open, turn, out, l0, l1, l2, l3, l4]);
 
   const veil = useAnimatedStyle(() => ({ opacity: interpolate(out.value, [0, 0.25, 1], [1, 1, 0]) }));
 
@@ -90,11 +99,13 @@ export function BookOpening({ look, name }: { look: NotebookLook; name: string }
   // Ombra piena (senza sfocatura) sotto il libro: segue la facciata di sinistra quando si apre.
   const shadow = useAnimatedStyle(() => ({ left: interpolate(open.value, [0, 1], [W, 0], 'clamp') }));
 
-  if (done) return null;
+  if (done || reduce) return null;
 
   return (
     <Animated.View
       pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
       style={[{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bg, zIndex: 10 }, veil]}
     >
       <Animated.View style={[{ width: 2 * W, height: H }, book]}>
@@ -109,10 +120,10 @@ export function BookOpening({ look, name }: { look: NotebookLook; name: string }
         </Animated.View>
         {/* Pagine: prima quelle ancora a destra (la prima sopra), poi quelle girate (l'ultima sopra). */}
         <View style={{ position: 'absolute', left: W, top: 0, width: W, height: H }}>
-          {[...leaves].reverse().map((l, k) => (
+          {!quick && [...leaves].reverse().map((l, k) => (
             <Leaf key={`r${k}`} t={l} side="right" upright={portrait} />
           ))}
-          {leaves.map((l, k) => (
+          {!quick && leaves.map((l, k) => (
             <Leaf key={`l${k}`} t={l} side="left" upright={portrait} />
           ))}
         </View>

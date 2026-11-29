@@ -27,10 +27,11 @@ export type AgendaItem = {
   imported?: { calendarId: string; eventId: string };
   /** Avviso, minuti prima dell'inizio (0 = all'ora dell'evento); senza, nessuna notifica (dec. 198). */
   alert?: number;
+  completedDates?: string[];
 };
 
 /** Un impegno in un giorno preciso: per le ripetute `id` è "serie@giorno", `seriesId` la serie. */
-export type Occurrence = DemoAgendaItem & { date: string; seriesId: string; recurring: boolean; imported?: AgendaItem['imported']; alert?: number };
+export type Occurrence = DemoAgendaItem & { date: string; seriesId: string; recurring: boolean; completedDates?: string[]; imported?: AgendaItem['imported']; alert?: number };
 
 const pad = (n: number) => String(n).padStart(2, '0');
 export const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -151,4 +152,23 @@ export function conflictsOf(list: AgendaItem[], cand: Pick<AgendaItem, 'date' | 
     }
   }
   return out;
+}
+
+/** Scadenze dell’agenda, una riga per data anche per eventuali serie. */
+export function deadlineOccurrences(list: AgendaItem[]) {
+  const dates = [...new Set(list.filter((item) => item.kind === 'activity').flatMap(datesOf))].sort();
+  return dates.flatMap((date) => occurrencesOn(list, date)
+    .filter((item) => item.kind === 'activity')
+    .sort((a, b) => (a.start ?? '24:00').localeCompare(b.start ?? '24:00')));
+}
+
+export function isDeadlineComplete(item: Occurrence) {
+  return item.completedDates?.includes(item.date) ?? false;
+}
+
+export function setDeadlineComplete(item: Occurrence, complete: boolean) {
+  const series = getAgenda().find((entry) => entry.id === item.seriesId);
+  if (!series) return;
+  const current = (series.completedDates ?? []).filter((date) => date !== item.date);
+  updateItem(series.id, { completedDates: complete ? [...current, item.date] : current });
 }

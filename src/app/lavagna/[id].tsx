@@ -1,7 +1,10 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ActionSheet } from '../../components/ActionSheet';
+import { SheetThumb } from '../../components/SheetThumb';
+import { NO_SUBJECT, sheetsOf, sortSheets, useOrder, useSheets } from '../../state/notebooks';
 import { Glass } from '../../components/Glass';
 import { IconButton } from '../../components/ui';
 import { Canvas, type Brush, type EraserMode, type SelectMode, type ShapeStyle, type Tool } from '../../components/whiteboard/Canvas';
@@ -21,6 +24,7 @@ import {
   undoBoard,
   useBoard,
   useHistory,
+  useNoteExtras,
   type BoardItem,
   type Pt,
   type StrokeTool,
@@ -42,6 +46,10 @@ const initialBrush = (tool: StrokeTool, dark: boolean): Brush => ({
 /** Lavagna di una nota (dec. 110): scrittura libera e strumenti in basso. */
 export default function Lavagna() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  return <BoardPage key={id ?? 'new'} id={id} />;
+}
+
+function BoardPage({ id }: { id?: string }) {
   const { colors, typography, spacing, isDark: themeDark } = useTheme();
   const meta = getNoteMeta(id ?? '');
   // Su carta scura l'inchiostro principale è chiaro, e viceversa (dec. 112).
@@ -57,6 +65,13 @@ export default function Lavagna() {
     setEditingId(null);
     redoBoard(boardId);
   };
+  const [pagesOpen, setPagesOpen] = useState(false);
+  const sheets = useSheets();
+  const order = useOrder();
+  const { favorites } = useNoteExtras();
+  const currentPage = sheets.find((page) => page.id === id);
+  const notebook = currentPage?.subject || NO_SUBJECT;
+  const pages = sortSheets(sheetsOf(sheets, notebook).filter((page) => !page.source), notebook, favorites, order);
   const [tool, setTool] = useState<Tool>('pen');
   const [brushes, setBrushes] = useState<Record<StrokeTool, Brush>>(() => ({
     pen: initialBrush('pen', isDark),
@@ -94,7 +109,7 @@ export default function Lavagna() {
 
   // All'uscita salva la visuale: l'anteprima in Note mostra proprio questa parte di pagina.
   const view = useRef({ offset, size, scale });
-  view.current = { offset, size, scale };
+  useLayoutEffect(() => { view.current = { offset, size, scale }; }, [offset, size, scale]);
   useEffect(() => {
     const key = id ?? 'new';
     markOpened(key);
@@ -187,11 +202,37 @@ export default function Lavagna() {
       <SafeAreaView edges={['top', 'left', 'right']} pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, top: 0 }}>
         <View pointerEvents="box-none" style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingHorizontal: spacing.lg, paddingTop: spacing.sm }}>
           <IconButton icon="chevron-back" label={t.whiteboard.back} onPress={() => (router.canGoBack() ? router.back() : router.replace('/attivita'))} appearance="plain" />
-          <Text style={[typography.headline, { color: colors.text, flex: 1 }]} numberOfLines={1}>
+          <Text accessibilityRole="header" style={[typography.headline, { color: colors.text, flex: 1 }]} numberOfLines={2}>
             {title}
           </Text>
+          {currentPage && <IconButton icon="book" label={t.studyFlow.pagePreview} onPress={() => setPagesOpen(true)} appearance="plain" />}
         </View>
       </SafeAreaView>
+
+      <ActionSheet visible={pagesOpen} title={t.studyFlow.pagePreview} onClose={() => setPagesOpen(false)}>
+        {pagesOpen && (
+          <ScrollView horizontal contentContainerStyle={{ padding: spacing.md, gap: spacing.md }}>
+            {pages.map((page) => (
+              <Pressable
+                key={page.id}
+                accessibilityRole="button"
+                accessibilityLabel={page.title}
+                accessibilityState={{ selected: page.id === id }}
+                onPress={() => {
+                  setPagesOpen(false);
+                  if (page.id !== id) router.replace({ pathname: '/lavagna/[id]', params: { id: page.id } });
+                }}
+                style={{ width: 120, padding: spacing.xs, borderRadius: 12, borderWidth: 2, borderColor: page.id === id ? colors.accent : colors.border }}
+              >
+                <View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ overflow: 'hidden' }}>
+                  <SheetThumb sheet={page} width={104} height={125} />
+                </View>
+                <Text style={[typography.caption, { color: colors.text, padding: spacing.xs }]}>{page.title}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        )}
+      </ActionSheet>
 
       <SafeAreaView edges={['bottom', 'left', 'right']} pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}>
         <View pointerEvents="box-none" style={{ paddingHorizontal: spacing.md, paddingBottom: spacing.md, gap: spacing.sm, alignItems: 'center' }}>

@@ -203,7 +203,7 @@ export default function Quaderno() {
         />
       )}
       {/* Apertura del libro (dec. 198): copertina, pagine sfogliate, poi la pagina dei fogli. */}
-      <BookOpening look={look} name={label} />
+      <BookOpening key={name} bookId={name} look={look} name={label} />
     </View>
   );
 }

@@ -1,14 +1,16 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
-import { Fragment, useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Fragment, useEffect, useState } from 'react';
+import { Pressable, Text, View } from 'react-native';
+import { openAgenda } from '../../components/openAgenda';
+import { addDaysYmd, isDeadlineComplete, occurrencesOn, useAgenda, ymd, type Occurrence } from '../../state/agenda';
 import { tap } from '../../components/haptics';
 import { Mascot } from '../../components/Mascot';
 import { PushDrawer } from '../../components/SideMenu';
 import { Button, Screen } from '../../components/ui';
 import { CoverCard, NotebookCover } from '../../components/notebooks';
 import { COVER_RATIO } from '../../components/coverArt';
-import { demoAgenda, demoClasses, demoNotes, type DemoAgendaItem, type DemoClass } from '../../data/demo';
+import { demoClasses, demoNotes, type DemoAgendaItem, type DemoClass } from '../../data/demo';
 import { locale, t } from '../../i18n';
 import { useEnvironment } from '../../state/environment';
 import { setMenuOpen, useMenuOpen } from '../../state/menu';
@@ -26,25 +28,19 @@ const RANK: Partial<Record<DemoAgendaItem['kind'], number>> = { activity: 0, hol
 const MAX_ROWS = 5;
 /** Colonna dell'ora: larga abbastanza per "08:00" in grassetto anche con il font di iOS e il testo più grande. */
 const TIME_W = 56;
-/** Entro quanti minuti l'impegno successivo mostra "tra N min". */
-const SOON_MIN = 90;
 
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const label = (i: DemoAgendaItem) => (i.start ? `${i.title} · ${i.start}` : i.title);
 const toMin = (hhmm?: string) => (hhmm ? Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5)) : undefined);
 
 /** Minuti dalla mezzanotte, aggiornati ogni 30 secondi. */
-function useMinutesNow() {
-  const get = () => {
-    const d = new Date();
-    return d.getHours() * 60 + d.getMinutes();
-  };
-  const [m, setM] = useState(get);
+function useClock() {
+  const [now, setNow] = useState(() => new Date());
   useEffect(() => {
-    const id = setInterval(() => setM(get()), 30_000);
+    const id = setInterval(() => setNow(new Date()), 30_000);
     return () => clearInterval(id);
   }, []);
-  return m;
+  return now;
 }
 
 /**
@@ -55,16 +51,18 @@ function HomeScreen() {
   const { spacing } = useTheme();
   const { active } = useEnvironment();
   const menuOpen = useMenuOpen();
-  const now = new Date();
-
-  const todayItems = demoAgenda.filter((i) => i.dayOffset === 0);
+  const now = useClock();
+  const agenda = useAgenda();
+  const date = ymd(now);
+  const todayItems = occurrencesOn(agenda, date);
   // Solo gli eventi dell'Agenda con il loro orario (dec. 132): niente compiti, verifiche o altre attività,
   // che stanno in Prossime scadenze. Prima quelli con l'ora, in ordine; poi quelli di tutto il giorno (chiusure).
   const schedule = todayItems.filter((i) => i.kind !== 'activity').sort((a, b) => (a.start ?? '99').localeCompare(b.start ?? '99'));
-  const tomorrow = demoAgenda
-    .filter((i) => i.dayOffset === 1 && RANK[i.kind] !== undefined)
+  const tomorrow = occurrencesOn(agenda, addDaysYmd(date, 1))
+    .filter((i) => RANK[i.kind] !== undefined && !isDeadlineComplete(i))
     .sort((a, b) => (RANK[a.kind] ?? 9) - (RANK[b.kind] ?? 9))[0];
-  const deadlines = demoAgenda.filter((i) => i.kind === 'activity' && i.dayOffset >= 1 && i.dayOffset <= 7).sort((a, b) => a.dayOffset - b.dayOffset);
+  const deadlines = Array.from({ length: 7 }, (_, index) => occurrencesOn(agenda, addDaysYmd(date, index + 1)))
+    .flat().filter((i) => i.kind === 'activity' && !isDeadlineComplete(i));
   const klass = demoClasses[active.id];
 
   return (
@@ -74,9 +72,9 @@ function HomeScreen() {
           <DayTitle date={now} />
         </View>
 
-        <Greeting />
+        <Greeting hour={now.getHours()} />
         <ResumeRow />
-        <TodayCard items={schedule} tomorrow={tomorrow} />
+        <TodayCard items={schedule} tomorrow={tomorrow} now={now} />
         <Deadlines items={deadlines} />
         <RecentBooks />
         {klass && <ClassTile klass={klass} />}
@@ -128,25 +126,30 @@ function TopBar({ menuOpen, onMenu }: { menuOpen: boolean; onMenu: () => void })
           </View>
         </Pressable>
       </View>
-      <Pressable
-        onPress={() => {
-          tap();
-          router.push('/messaggi');
-        }}
-        accessibilityRole="button"
-        accessibilityLabel={unread ? `${t.a11y.messages}, ${t.messages.unreadA11y(unread)}` : t.a11y.messages}
-        style={(s) => ({ ...btn(s), marginRight: -10 })}
-      >
-        <View>
-          <Icon name="paper-plane-outline" size={26} color={colors.text} />
-          {/* Messaggi non letti (dec. 189). */}
-          {unread > 0 && (
-            <View style={{ position: 'absolute', top: -6, right: -8, minWidth: 18, height: 18, paddingHorizontal: 4, borderRadius: 9, backgroundColor: colors.danger, alignItems: 'center', justifyContent: 'center' }}>
-              <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>{unread}</Text>
-            </View>
-          )}
-        </View>
-      </Pressable>
+      <View style={{ flexDirection: 'row' }}>
+        <Pressable onPress={() => router.push('/cerca')} accessibilityRole="button" accessibilityLabel={t.studyFlow.search} style={btn}>
+          <Icon name="search-outline" size={24} color={colors.text} />
+        </Pressable>
+        <Pressable
+          onPress={() => {
+            tap();
+            router.push('/messaggi');
+          }}
+          accessibilityRole="button"
+          accessibilityLabel={unread ? `${t.a11y.messages}, ${t.messages.unreadA11y(unread)}` : t.a11y.messages}
+          style={(s) => ({ ...btn(s), marginRight: -10 })}
+        >
+          <View>
+            <Icon name="paper-plane-outline" size={26} color={colors.text} />
+            {/* Messaggi non letti (dec. 189). */}
+            {unread > 0 && (
+              <View style={{ position: 'absolute', top: -6, right: -8, minWidth: 18, height: 18, paddingHorizontal: 4, borderRadius: 9, backgroundColor: colors.danger, alignItems: 'center', justifyContent: 'center' }}>
+                <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>{unread}</Text>
+              </View>
+            )}
+          </View>
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -203,10 +206,9 @@ function ResumeRow() {
  * Saluto sopra "Oggi" (dec. 199), al centro, con il solo nome dell'account: buongiorno fino a mezzogiorno,
  * buon pomeriggio dalle 12, buonasera dalle 19 (e di notte, fino alle 5). Cambia da solo con l'ora.
  */
-function Greeting() {
+function Greeting({ hour: h }: { hour: number }) {
   const { colors, spacing } = useTheme();
   const { firstName } = useProfile();
-  const h = Math.floor(useMinutesNow() / 60);
   const g = h >= 19 || h < 5 ? t.greeting.evening : h >= 12 ? t.greeting.afternoon : t.greeting.morning;
   const name = firstName.trim();
   return (
@@ -216,23 +218,26 @@ function Greeting() {
   );
 }
 
-function TodayCard({ items, tomorrow }: { items: DemoAgendaItem[]; tomorrow?: DemoAgendaItem }) {
+function TodayCard({ items, tomorrow, now }: { items: Occurrence[]; tomorrow?: Occurrence; now: Date }) {
   const { colors, typography, spacing, radius } = useTheme();
-  const nowMin = useMinutesNow();
+  const nowMin = now.getHours() * 60 + now.getMinutes();
   const fg = colors.onFeature;
-  const extra = items.length - MAX_ROWS;
 
   const current = items.find((i) => {
     const s = toMin(i.start);
     const e = toMin(i.end);
     return s !== undefined && e !== undefined && s <= nowMin && nowMin < e;
   });
-  const next = current ? undefined : items.find((i) => (toMin(i.start) ?? -1) > nowMin);
+  const next = items.find((i) => (toMin(i.start) ?? -1) > nowMin);
   const nextIn = next ? (toMin(next.start) ?? 0) - nowMin : undefined;
+  const nextInLabel = nextIn !== undefined && (nextIn >= 60 ? t.home.startsInHours(Math.floor(nextIn / 60), nextIn % 60) : t.home.startsIn(nextIn));
+
+  const rows = items.filter((item) => item !== next);
+  const extra = rows.length - MAX_ROWS;
 
   return (
     <Pressable
-      onPress={() => router.navigate('/agenda')}
+      onPress={() => next ? openAgenda(next) : router.navigate('/agenda')}
       accessibilityRole="button"
       style={({ pressed }) => ({
         minHeight: 210,
@@ -249,15 +254,21 @@ function TodayCard({ items, tomorrow }: { items: DemoAgendaItem[]; tomorrow?: De
 
       <View style={{ marginRight: 80, gap: spacing.md, flex: 1 }}>
         <Text style={[typography.title1, { color: fg }]}>{t.home.today}</Text>
+        {next && nextIn !== undefined && (
+          <View style={{ gap: spacing.xxs, borderRadius: radius.md, padding: spacing.sm, backgroundColor: 'rgba(255,255,255,0.18)' }}>
+            <Text style={[typography.headline, { color: fg }]}>{next.title}</Text>
+            <Text style={[typography.callout, { color: fg }]}>{[next.start, nextInLabel, next.meta].filter(Boolean).join(' · ')}</Text>
+          </View>
+        )}
         {items.length === 0 ? (
           <Text style={[typography.callout, { color: fg, opacity: 0.9 }]}>{t.home.emptyToday}</Text>
         ) : (
           <View style={{ gap: spacing.xxs, marginHorizontal: -spacing.sm }}>
-            {items.slice(0, MAX_ROWS).map((i) => {
+            {rows.slice(0, MAX_ROWS).map((i) => {
               const end = toMin(i.end);
               const past = end !== undefined && end <= nowMin;
               const isNow = i === current;
-              const sub = isNow && end !== undefined ? `${t.home.now} · ${t.home.endsIn(end - nowMin)}` : i === next && nextIn !== undefined && nextIn <= SOON_MIN ? t.home.startsIn(nextIn) : undefined;
+              const sub = isNow && end !== undefined ? `${t.home.now} · ${t.home.endsIn(end - nowMin)}` : undefined;
               return (
                 <View
                   key={i.id}
@@ -270,10 +281,10 @@ function TodayCard({ items, tomorrow }: { items: DemoAgendaItem[]; tomorrow?: De
                   }}
                 >
                   <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: spacing.md }}>
-                    <Text numberOfLines={1} style={[typography.callout, { width: TIME_W, flexShrink: 0, color: fg, fontWeight: '700', fontVariant: ['tabular-nums'] }]}>
+                    <Text numberOfLines={1} style={[typography.callout, { minWidth: TIME_W, flexShrink: 0, color: fg, fontWeight: '700', fontVariant: ['tabular-nums'] }]}>
                       {i.start ?? ''}
                     </Text>
-                    <Text style={[typography.callout, { color: fg, flexShrink: 1, fontWeight: isNow ? '700' : '500' }]} numberOfLines={1}>
+                    <Text style={[typography.callout, { color: fg, flexShrink: 1, fontWeight: isNow ? '700' : '500' }]}>
                       {i.title}
                     </Text>
                   </View>
@@ -300,7 +311,7 @@ function TodayCard({ items, tomorrow }: { items: DemoAgendaItem[]; tomorrow?: De
 }
 
 /** Prossime scadenze (7 giorni), senza card né divisori: righe semplici (dec. 131). */
-function Deadlines({ items }: { items: DemoAgendaItem[] }) {
+function Deadlines({ items }: { items: Occurrence[] }) {
   const { colors, typography, spacing, radius } = useTheme();
   const tint = colors.tints.activity;
   return (
@@ -319,7 +330,7 @@ function Deadlines({ items }: { items: DemoAgendaItem[] }) {
               <Pressable
                 onPress={() => {
                   tap();
-                  router.navigate('/attivita');
+                  openAgenda(d);
                 }}
                 accessibilityRole="button"
                 accessibilityLabel={`${d.title}, ${d.meta ?? ''}, ${t.home.inDays(d.dayOffset)}`}

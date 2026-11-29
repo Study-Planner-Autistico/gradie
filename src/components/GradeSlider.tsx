@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState, type ComponentRef } from 'react';
-import { PanResponder, Text, View } from 'react-native';
+import { useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ComponentProps } from 'react';
+import { Platform, PanResponder, Text, View } from 'react-native';
 import { MAX_GRADE, MIN_GRADE } from '../state/grades';
 import { useTheme } from '../theme';
 import { tap } from './haptics';
@@ -16,7 +16,7 @@ export function GradeSlider({ value, onChange, label }: { value: number; onChang
   const track = useRef<ComponentRef<typeof View>>(null);
   const left = useRef(0);
   const last = useRef(value);
-  last.current = value;
+  useLayoutEffect(() => { last.current = value; }, [value]);
   const span = MAX_GRADE - MIN_GRADE;
 
   const pick = (pageX: number) => {
@@ -50,6 +50,15 @@ export function GradeSlider({ value, onChange, label }: { value: number; onChang
     [width, onChange],
   );
 
+  const webKeyboard = Platform.OS === 'web' ? {
+    tabIndex: 0 as const,
+    onKeyDown: (event: Parameters<NonNullable<ComponentProps<typeof View>['onKeyDown']>>[0]) => {
+      const next = { ArrowUp: value + 1, ArrowRight: value + 1, ArrowDown: value - 1, ArrowLeft: value - 1, Home: MIN_GRADE, End: MAX_GRADE };
+      if (!Object.prototype.hasOwnProperty.call(next, event.nativeEvent.key)) return;
+      event.preventDefault();
+      onChange(Math.min(MAX_GRADE, Math.max(MIN_GRADE, next[event.nativeEvent.key as keyof typeof next])));
+    },
+  } : {};
   const p = (value - MIN_GRADE) / span;
   return (
     <View style={{ gap: spacing.xs }}>
@@ -57,16 +66,17 @@ export function GradeSlider({ value, onChange, label }: { value: number; onChang
         ref={track}
         onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
         {...pan.panHandlers}
+        {...webKeyboard}
         accessible
         accessibilityRole="adjustable"
         accessibilityLabel={label}
-        accessibilityValue={{ min: MIN_GRADE, max: MAX_GRADE, now: value }}
+        accessibilityValue={{ min: MIN_GRADE, max: MAX_GRADE, now: value, text: `${value} / ${MAX_GRADE}` }}
         accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
         onAccessibilityAction={(e) => {
           if (e.nativeEvent.actionName === 'increment') onChange(Math.min(MAX_GRADE, value + 1));
           if (e.nativeEvent.actionName === 'decrement') onChange(Math.max(MIN_GRADE, value - 1));
         }}
-        style={{ height: 44, justifyContent: 'center' }}
+        style={{ minHeight: 48, justifyContent: 'center' }}
       >
         <View style={{ height: 8, borderRadius: radius.pill, backgroundColor: colors.surfaceMuted }} />
         <View style={{ position: 'absolute', left: 0, width: p * width, height: 8, borderRadius: radius.pill, backgroundColor: colors.accent }} />

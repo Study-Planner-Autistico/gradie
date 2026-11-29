@@ -1,4 +1,4 @@
-import { router, useFocusEffect, type Href } from 'expo-router';
+import { router, useFocusEffect, useIsFocused, type Href } from 'expo-router';
 import { useCallback, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { Animated, Easing, PanResponder, useWindowDimensions, View } from 'react-native';
 import { isMenuOpen } from '../state/menu';
@@ -29,6 +29,7 @@ export function registerTabScreen(name: TabName, screen: ComponentType) {
  */
 export function TabSwipe({ name, children, noPrev }: { name: TabName; children: ReactNode; noPrev?: boolean }) {
   const { colors } = useTheme();
+  const focused = useIsFocused();
   const { width } = useWindowDimensions();
   const x = useRef(new Animated.Value(0)).current;
   // Scheda che spunta dal lato mentre si trascina (montata solo durante il gesto).
@@ -91,12 +92,13 @@ export function TabSwipe({ name, children, noPrev }: { name: TabName; children: 
   const peekCtx = useMemo(() => (peek ? { tab: peek.tab, peek: true } : null), [peek]);
   return (
     <View style={{ flex: 1, overflow: 'hidden', backgroundColor: colors.bg }} {...pan.panHandlers}>
-      <Animated.View style={{ flex: 1, transform: [{ translateX: x }] }}>
+      <Animated.View accessibilityElementsHidden={!focused} importantForAccessibility={focused ? "auto" : "no-hide-descendants"} aria-hidden={!focused} style={{ flex: 1, transform: [{ translateX: x }] }}>
         <TabScrollContext.Provider value={own}>{children}</TabScrollContext.Provider>
         {Peek && peek && (
           <View
             pointerEvents="none"
             importantForAccessibility="no-hide-descendants"
+            aria-hidden
             accessibilityElementsHidden
             style={{ position: 'absolute', top: 0, bottom: 0, width, left: peek.side * width }}
           >

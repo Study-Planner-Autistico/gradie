@@ -51,12 +51,12 @@ export default function VotiMateria() {
           </Pressable>
         </View>
 
-        <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', padding: spacing.lg, borderRadius: radius.xl, borderWidth: 2, borderBottomWidth: 4, borderColor: colors.border, backgroundColor: colors.surface }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'center', justifyContent: 'space-between', padding: spacing.lg, borderRadius: radius.xl, borderWidth: 2, borderBottomWidth: 4, borderColor: colors.border, backgroundColor: colors.surface }}>
           <View style={{ gap: spacing.xxs }}>
             <Text style={[typography.overline, { color: colors.textSecondary }]}>{T.subjectAverage}</Text>
             <Text style={[typography.hero, { color: colors.heading, fontVariant: ['tabular-nums'] }]}>
-              {list.length ? formatAvg(avg) : '—'}
-              <Text style={[typography.title2, { color: colors.textTertiary }]}>/30</Text>
+              {list.length ? formatAvg(avg) : T.empty}
+              {list.length > 0 && <Text style={[typography.title2, { color: colors.textTertiary }]}>/30</Text>}
             </Text>
           </View>
           <View style={{ paddingHorizontal: spacing.md, paddingVertical: spacing.xs, borderRadius: radius.pill, backgroundColor: colors.selected, marginBottom: spacing.sm }}>
@@ -64,9 +64,8 @@ export default function VotiMateria() {
           </View>
         </View>
 
-        {list.length === 0 ? (
-          <Text style={[typography.body, { color: colors.textSecondary, textAlign: 'center', marginTop: spacing.xl }]}>{T.empty}</Text>
-        ) : (
+        {list.length > 0 && <Text style={[typography.callout, { color: colors.textSecondary }]}>{t.studyFlow.averageRule}</Text>}
+        {list.length > 0 && (
           <View style={{ borderRadius: radius.xl, borderWidth: 2, borderColor: colors.border, backgroundColor: colors.surface, overflow: 'hidden' }}>
             {list.map((g, i) => (
               <View

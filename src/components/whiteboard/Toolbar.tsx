@@ -1,4 +1,5 @@
-import { useState, type ComponentProps } from 'react';
+import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated';
+import { useState } from 'react';
 import { Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { t } from '../../i18n';
@@ -85,6 +86,7 @@ export function Toolbar({
   const isDark = inkDark ?? themeDark;
   const [more, setMore] = useState(false);
 
+  const reduceMotion = useReducedMotion();
   const press = (key: Key) => {
     if (key === 'add') return onAdd();
     if (key === 'audio') return onAudio();
@@ -159,7 +161,8 @@ export function Toolbar({
                 onPress={() => press(tl.key)}
                 accessibilityRole="button"
                 accessibilityLabel={label}
-                accessibilityState={{ selected: active }}
+                accessibilityState={{ selected: active, ...(arrow ? { expanded: tl.key === 'less' } : {}) }}
+                hitSlop={arrow ? { left: 7, right: 7, top: 0, bottom: 0 } : undefined}
                 style={({ pressed }) => ({
                   width: arrow ? 30 : cell,
                   height: 48,
@@ -175,14 +178,14 @@ export function Toolbar({
                   <Icon name={tl.icon} size={22} color={colors.danger} />
                 ) : (
                   // Piccoli disegni nello stile della gomma al posto delle icone a contorno (dec. 224).
-                  <View style={{ transform: [{ scale: oneRow ? 1 : 0.86 }] }}>
+                  <Animated.View key={String(active)} entering={active && !reduceMotion ? FadeIn.duration(150) : undefined} style={{ transform: [{ scale: oneRow ? 1 : 0.86 }] }}>
                     <ToolArt
                       tool={tl.key as ArtKey}
                       color={active && brush ? brush.color : tl.key === 'highlighter' ? '#FFD84D' : DEFAULT_INK}
                       lasso={selectMode === 'lasso'}
                       eraserWhole={eraserMode === 'whole'}
                     />
-                  </View>
+                  </Animated.View>
                 )}
               </Pressable>
             );

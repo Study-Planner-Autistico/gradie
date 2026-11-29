@@ -104,7 +104,7 @@ export default function RegistroVoti() {
                   }}
                   accessibilityRole="button"
                   accessibilityState={{ selected: on }}
-                  accessibilityLabel={`${r.subject}: ${r.count ? `${T.average} ${formatAvg(r.average)}` : T.empty}`}
+                  accessibilityLabel={`${r.subject}: ${r.count ? `${T.average} ${formatAvg(r.average)}, ${T.count(r.count)}` : T.empty}`}
                   style={{ alignItems: 'center', gap: spacing.xs, width: COL_W + 8 }}
                 >
                   <View style={{ height: CHART_H, justifyContent: 'flex-end', alignItems: 'center' }}>
@@ -135,7 +135,7 @@ export default function RegistroVoti() {
           </ScrollView>
           {current && (
             <Text style={[typography.callout, { color: colors.textSecondary, textAlign: 'center' }]} numberOfLines={1}>
-              {current.subject} · {current.count ? `${T.average} ${formatAvg(current.average)}` : T.empty}
+              {current.subject} · {current.count ? `${T.average} ${formatAvg(current.average)} · ${T.count(current.count)}` : T.empty}
             </Text>
           )}
         </View>
@@ -183,7 +183,7 @@ function SubjectRow({ row, color, first }: { row: SubjectAverage; color: string;
         <Icon name="book" size={20} color={color} />
       </View>
       <View style={{ flex: 1, gap: spacing.xs }}>
-        <Text numberOfLines={1} style={[typography.headline, { color: colors.text }]}>
+        <Text style={[typography.headline, { color: colors.text }]}>
           {row.subject}
         </Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
@@ -193,7 +193,7 @@ function SubjectRow({ row, color, first }: { row: SubjectAverage; color: string;
           <Text style={[typography.caption, { color: colors.textTertiary }]}>{t.grades.count(row.count)}</Text>
         </View>
       </View>
-      <View style={{ minWidth: 56, height: 40, paddingHorizontal: spacing.sm, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center', backgroundColor: row.count ? colors.selected : colors.surfaceMuted }}>
+      <View style={{ minWidth: 56, minHeight: 40, paddingHorizontal: spacing.sm, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center', backgroundColor: row.count ? colors.selected : colors.surfaceMuted }}>
         <Text style={[typography.headline, { color: row.count ? colors.selectedText : colors.textTertiary, fontVariant: ['tabular-nums'] }]}>{row.count ? formatAvg(row.average) : '—'}</Text>
       </View>
       <Icon name="chevron-forward" size={20} color={colors.borderBold} />
