@@ -15,7 +15,7 @@ import {
   type Stroke,
   type StrokeTool,
 } from '../../state/whiteboard';
-import { ink, paperLines, useTheme } from '../../theme';
+import { ink, paperLines, radius, useTheme } from '../../theme';
 import { pageCount, pageSize, PaperPattern } from './Paper';
 import {
   bounds,
@@ -39,6 +39,8 @@ import {
   type Ruler,
 } from './geometry';
 import { InkCanvas, usePen } from './ink';
+import { HOLD_MS, HOLD_TOLERANCE, recognizeShape, type QuickShapeKind } from './quickshape';
+import * as haptics from '../haptics';
 import { ShapeSvg } from './shapes';
 import { StrokeShape } from './StrokeSvg';
 import { Icon } from '../icons';
@@ -87,7 +89,8 @@ const HANDLES = [
 ] as const;
 
 type Drag =
-  | { mode: 'draw'; points: Pt[] }
+  // `still`: dove la penna si è fermata (schermo); `snapped`: forma veloce che sostituisce il tratto (dec. 247).
+  | { mode: 'draw'; points: Pt[]; still: Pt; snapped?: Pt[] }
   | { mode: 'drawRuler'; anchor: Pt; start: Pt }
   | { mode: 'erase'; last: Pt }
   | { mode: 'pan'; startPage: Pt; t0: Pt }
@@ -344,10 +347,13 @@ export function Canvas({
     onUp: () => {
       penActive.current = false;
     },
-    onStroke: (points, g) => {
+    onStroke: (points, g, snapped) => {
       penCommitted.current = g;
-      addStroke(stabilize(points, brush.stabilization));
+      // La forma veloce è già pulita: la stabilizzazione ne arrotonderebbe gli spigoli.
+      addStroke(snapped ? points : stabilize(points, brush.stabilization));
     },
+    recognize: recognizeShape,
+    onSnap: (kind) => showSnap(kind),
   });
   useEffect(() => {
     const g = penCommitted.current;
@@ -401,6 +407,7 @@ export function Canvas({
 
   /** Interrompe il gesto in corso senza aggiungere nulla. */
   const cancelDrag = () => {
+    disarmHold();
     erasePending.current = [];
     if (eraseFrame.current !== null) cancelAnimationFrame(eraseFrame.current);
     eraseFrame.current = null;
@@ -520,8 +527,9 @@ export function Canvas({
           drag.current = { mode: 'drawRuler', anchor: snap, start };
           setLive([start, start]);
         } else {
-          drag.current = { mode: 'draw', points: [p] };
+          drag.current = { mode: 'draw', points: [p], still: sp };
           setLive([p]);
+          armHold();
         }
         break;
       }
@@ -591,6 +599,12 @@ export function Canvas({
     const p = toCanvas(sp);
     switch (d.mode) {
       case 'draw': {
+        // Diventata forma veloce: il resto del movimento non conta, finché non si alza la penna.
+        if (d.snapped) return;
+        if (Math.hypot(sp.x - d.still.x, sp.y - d.still.y) > HOLD_TOLERANCE) {
+          d.still = sp;
+          armHold();
+        }
         const last = d.points[d.points.length - 1];
         if (Math.hypot(p.x - last.x, p.y - last.y) < 1.5) return;
         d.points.push(p);
@@ -677,6 +691,41 @@ export function Canvas({
     text: '',
   });
 
+  // Forme veloci (dec. 247): penna, matita o evidenziatore tenuti fermi a fine tratto per HOLD_MS → forma pulita.
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const disarmHold = () => {
+    if (holdTimer.current) clearTimeout(holdTimer.current);
+    holdTimer.current = null;
+  };
+  const armHold = () => {
+    disarmHold();
+    holdTimer.current = setTimeout(() => {
+      holdTimer.current = null;
+      const d = drag.current;
+      if (d?.mode !== 'draw' || d.snapped) return;
+      const shape = recognizeShape(d.points);
+      if (!shape) return;
+      d.snapped = shape.points;
+      setLive(shape.points);
+      showSnap(shape.kind);
+    }, HOLD_MS);
+  };
+  useEffect(() => disarmHold, []);
+  // Etichetta con il nome della forma, che compare e sparisce, e un colpetto aptico.
+  const [snapKind, setSnapKind] = useState<QuickShapeKind | null>(null);
+  const [snapFade] = useState(() => new Animated.Value(0));
+  const showSnap = (kind: QuickShapeKind) => {
+    haptics.snap();
+    setSnapKind(kind);
+    snapFade.stopAnimation();
+    snapFade.setValue(0);
+    Animated.sequence([
+      Animated.timing(snapFade, { toValue: 1, duration: 140, useNativeDriver: true }),
+      Animated.delay(1100),
+      Animated.timing(snapFade, { toValue: 0, duration: 250, useNativeDriver: true }),
+    ]).start();
+  };
+
   const addStroke = (points: Pt[]) => {
     const stroke: Stroke = { kind: 'stroke', id: newId('s'), tool: tool as StrokeTool, color: brush.color, width: brush.width * ink.writeScale, style: brush.style, points };
     update((prev) => [...prev, stroke]);
@@ -692,6 +741,7 @@ export function Canvas({
       return;
     }
     flushErase();
+    disarmHold();
     const d = drag.current;
     if (!d) return;
     // Gesto interrotto (es. preso dalla Pencil mentre il palmo era giù): non si aggiunge nulla; la gomma tiene quel che ha cancellato.
@@ -702,7 +752,7 @@ export function Canvas({
         if (fingersUp) glide();
         break;
       case 'draw':
-        addStroke(stabilize(d.points, brush.stabilization));
+        addStroke(d.snapped ?? stabilize(d.points, brush.stabilization));
         setLive(null);
         break;
       case 'drawRuler':
@@ -1120,6 +1170,29 @@ export function Canvas({
           }}
         >
           <Text style={{ color: '#FFFFFF', fontSize: 17, fontWeight: '700' }}>{pageNumber}</Text>
+        </Animated.View>
+      )}
+
+      {snapKind && (
+        <Animated.View
+          pointerEvents="none"
+          accessibilityLiveRegion="polite"
+          accessibilityLabel={t.whiteboard.quickShape.done(t.whiteboard.quickShape.kinds[snapKind])}
+          style={{
+            position: 'absolute',
+            top: insets.top + 112,
+            alignSelf: 'center',
+            height: 36,
+            paddingHorizontal: 16,
+            borderRadius: radius.pill,
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: ink.selection,
+            opacity: snapFade,
+            transform: [{ scale: snapFade.interpolate({ inputRange: [0, 1], outputRange: [0.85, 1] }) }],
+          }}
+        >
+          <Text style={{ color: colors.onAccent, fontSize: 15, fontWeight: '700' }}>{t.whiteboard.quickShape.kinds[snapKind]}</Text>
         </Animated.View>
       )}
     </View>,

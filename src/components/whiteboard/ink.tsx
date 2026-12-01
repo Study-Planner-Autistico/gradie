@@ -6,6 +6,7 @@ import { useDerivedValue, useSharedValue, type SharedValue } from 'react-native-
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 import type { Pt, Stroke } from '../../state/whiteboard';
 import { dashArray, strokeGeometry } from './geometry';
+import { HOLD_MS, HOLD_TOLERANCE, type QuickShape, type QuickShapeKind } from './quickshape';
 import { strokeOpacity } from './StrokeSvg';
 
 /** Trasformazione della lavagna: punto del foglio → schermo = (p * S) + (tx, ty). */
@@ -31,6 +32,13 @@ export type Hole = { x: number; y: number; w: number; h: number };
 type Pending = { g: number; pts: number[] }[];
 
 const PAD = Platform.OS === 'ios' && Platform.isPad;
+
+/** Punti piatti (x, y, pressione) → punti del tratto. */
+function unflat(flat: number[]): Pt[] {
+  const out: Pt[] = [];
+  for (let i = 0; i < flat.length; i += 3) out.push({ x: flat[i], y: flat[i + 1], p: flat[i + 2] });
+  return out;
+}
 const NONE = -1;
 
 export function usePen({
@@ -42,6 +50,8 @@ export function usePen({
   onUp,
   onStroke,
   onRelay,
+  recognize,
+  onSnap,
   holes = [],
 }: {
   enabled: boolean;
@@ -56,8 +66,12 @@ export function usePen({
   onBegin: () => void;
   /** Tutte le dita e la penna si sono alzate: fino ad allora i tocchi sulla lavagna sono del palmo e non contano. */
   onUp: () => void;
-  /** Tratto finito; `gen` va ripassato a `clear` quando il tratto è sulla lavagna. */
-  onStroke: (pts: Pt[], gen: number) => void;
+  /** Tratto finito; `gen` va ripassato a `clear` quando il tratto è sulla lavagna. `snapped`: è una forma veloce, già pulita. */
+  onStroke: (pts: Pt[], gen: number, snapped: boolean) => void;
+  /** Forme veloci (dec. 247): riconosce il tratto tenuto fermo; null = resta com'è. */
+  recognize: (pts: Pt[]) => QuickShape | null;
+  /** Il tratto in corso è diventato una forma. */
+  onSnap: (kind: QuickShapeKind) => void;
   /** Coordinate sullo schermo, relative alla lavagna. */
   onRelay: (phase: RelayPhase, x: number, y: number) => void;
 }) {
@@ -76,6 +90,9 @@ export function usePen({
   const pressure = useSharedValue(0.5);
   // Cerchio della gomma in coordinate dello schermo; x < 0 = nascosto.
   const at = useSharedValue({ x: -1, y: -1 });
+  // Forma veloce: dove la penna si è fermata (schermo) e se il tratto in corso è già diventato una forma.
+  const still = useSharedValue({ x: 0, y: 0 });
+  const snapped = useSharedValue(false);
   useEffect(() => {
     relayOn.value = relay;
     cursorOn.value = cursor;
@@ -91,16 +108,56 @@ export function usePen({
   }, [v, view.tx, view.ty, view.S]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Il gesto tiene le funzioni con cui è stato creato: passano da un ref per usare sempre quelle aggiornate (pennello, strumento).
-  const cb = useRef({ onBegin, onUp, onStroke, onRelay });
-  cb.current = { onBegin, onUp, onStroke, onRelay };
+  const cb = useRef({ onBegin, onUp, onStroke, onRelay, recognize, onSnap });
+  cb.current = { onBegin, onUp, onStroke, onRelay, recognize, onSnap };
   const begin = useCallback(() => cb.current.onBegin(), []);
   const up = useCallback(() => cb.current.onUp(), []);
   const pass = useCallback((phase: RelayPhase, x: number, y: number) => cb.current.onRelay(phase, x, y), []);
-  const finish = useCallback((flat: number[], g: number) => {
-    const out: Pt[] = [];
-    for (let i = 0; i < flat.length; i += 3) out.push({ x: flat[i], y: flat[i + 1], p: flat[i + 2] });
-    cb.current.onStroke(out, g);
+  const finish = useCallback((flat: number[], g: number, snap: boolean) => {
+    cb.current.onStroke(unflat(flat), g, snap);
   }, []);
+
+  // Forma veloce: il conto alla rovescia gira sul thread di React e riparte ogni volta che la penna si sposta.
+  // Funzioni semplici: usano solo valori stabili (valori condivisi, ref), quindi vanno bene anche se il gesto tiene quelle del primo render.
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const disarm = () => {
+    if (holdTimer.current) clearTimeout(holdTimer.current);
+    holdTimer.current = null;
+  };
+  useEffect(
+    () => () => {
+      if (holdTimer.current) clearTimeout(holdTimer.current);
+    },
+    [],
+  );
+  const snappedOk = (kind: QuickShapeKind) => cb.current.onSnap(kind);
+  /** Riconosce il tratto `g`; la forma lo sostituisce solo se la penna è ancora giù sullo stesso tratto. */
+  const recognizeFlat = (flat: number[], g: number) => {
+    const shape = cb.current.recognize(unflat(flat));
+    if (!shape) return;
+    const next: number[] = [];
+    for (const p of shape.points) next.push(p.x, p.y, p.p ?? 0.5);
+    const kind = shape.kind;
+    scheduleOnUI(() => {
+      'worklet';
+      if (gen.value !== g || penId.value === NONE || snapped.value) return;
+      snapped.value = true;
+      pts.value = next;
+      scheduleOnRN(snappedOk, kind);
+    });
+  };
+  const arm = (g: number) => {
+    disarm();
+    holdTimer.current = setTimeout(() => {
+      holdTimer.current = null;
+      // I punti si leggono sul thread dell'interfaccia, dove si scrivono.
+      scheduleOnUI(() => {
+        'worklet';
+        if (gen.value !== g || penId.value === NONE || snapped.value) return;
+        scheduleOnRN(recognizeFlat, pts.value.slice(), g);
+      });
+    }, HOLD_MS);
+  };
 
   /** Aggiunge un punto della penna (coordinate dello schermo). */
   const addPoint = (x: number, y: number) => {
@@ -109,6 +166,12 @@ export function usePen({
       if (cursorOn.value) at.value = { x, y };
       scheduleOnRN(pass, 'move', x, y);
       return;
+    }
+    // Già forma veloce: si aspetta solo che la penna si alzi.
+    if (snapped.value) return;
+    if (Math.hypot(x - still.value.x, y - still.value.y) > HOLD_TOLERANCE) {
+      still.value = { x, y };
+      scheduleOnRN(arm, gen.value);
     }
     const { tx, ty, S } = v.value;
     const cx = (x - tx) / S;
@@ -129,6 +192,7 @@ export function usePen({
     if (penId.value === NONE) return;
     penId.value = NONE;
     down.value = false;
+    scheduleOnRN(disarm);
     at.value = { x: -1, y: -1 };
     const a = pts.value;
     pts.value = [];
@@ -139,7 +203,7 @@ export function usePen({
     if (canceled || a.length === 0) return;
     // Il tratto finito resta visibile qui finché la lavagna non lo mostra: niente buchi tra un tratto e l'altro.
     pending.value = [...pending.value, { g: gen.value, pts: a }];
-    scheduleOnRN(finish, a.slice(), gen.value);
+    scheduleOnRN(finish, a.slice(), gen.value, snapped.value);
   };
 
   const pan = usePanGesture({
@@ -176,6 +240,9 @@ export function usePen({
       } else {
         const { tx, ty, S } = v.value;
         pts.value = [(t0.x - tx) / S, (t0.y - ty) / S, pressure.value];
+        snapped.value = false;
+        still.value = { x: t0.x, y: t0.y };
+        scheduleOnRN(arm, gen.value);
       }
       GestureStateManager.activate(e.handlerTag);
     },

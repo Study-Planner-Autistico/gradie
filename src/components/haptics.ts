@@ -22,3 +22,8 @@ export function warn() {
 export function lift() {
   if (enabled) Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
 }
+
+/** Un tratto della lavagna è diventato una forma pulita (dec. 247). */
+export function snap() {
+  if (enabled) Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Rigid).catch(() => {});
+}

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import Svg, { G } from 'react-native-svg';
 import type { Pt, Stroke } from '../../state/whiteboard';
+import type { QuickShape, QuickShapeKind } from './quickshape';
 import { StrokeShape } from './StrokeSvg';
 
 // Sul web niente Skia né Pencil: l'inchiostro resta in SVG e i tocchi passano tutti dal gestore della lavagna.
@@ -20,8 +21,10 @@ export function usePen(_: {
   view: InkView;
   onBegin: () => void;
   onUp: () => void;
-  onStroke: (pts: Pt[], gen: number) => void;
+  onStroke: (pts: Pt[], gen: number, snapped: boolean) => void;
   onRelay: (phase: RelayPhase, x: number, y: number) => void;
+  recognize: (pts: Pt[]) => QuickShape | null;
+  onSnap: (kind: QuickShapeKind) => void;
 }) {
   return { pts: null, pending: null, at: null, down: { value: false }, clear: (_g: number) => {}, wrap: (children: ReactNode) => children };
 }
