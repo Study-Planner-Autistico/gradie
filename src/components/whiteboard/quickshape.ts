@@ -6,7 +6,8 @@ import type { Pt } from '../../state/whiteboard';
  * La forma resta un tratto dello stesso strumento: stessi colore, spessore, stile e (sulla Pencil) pressione media.
  */
 export type QuickShapeKind = 'line' | 'circle' | 'ellipse' | 'triangle' | 'square' | 'rectangle' | 'pentagon' | 'hexagon' | 'heptagon' | 'octagon' | 'nonagon' | 'decagon';
-export type QuickShape = { kind: QuickShapeKind; points: Pt[] };
+/** `pivot`: punto fermo quando, tenendo ancora premuto, si ruota o si ingrandisce la forma (inizio della linea, centro delle altre). */
+export type QuickShape = { kind: QuickShapeKind; points: Pt[]; pivot: Pt };
 
 /** Tempo da tenere fermo a fine tratto. */
 export const HOLD_MS = 2000;
@@ -137,7 +138,11 @@ export function recognizeShape(raw: Pt[]): QuickShape | null {
     const h = chord / 2;
     const s = { x: mid.x - h * Math.cos(ang), y: mid.y - h * Math.sin(ang) };
     const k = Math.max(2, Math.ceil(chord / step));
-    return { kind: 'line', points: Array.from({ length: k + 1 }, (_, i) => style({ x: s.x + ((2 * h * i) / k) * Math.cos(ang), y: s.y + ((2 * h * i) / k) * Math.sin(ang) })) };
+    return {
+      kind: 'line',
+      pivot: s,
+      points: Array.from({ length: k + 1 }, (_, i) => style({ x: s.x + ((2 * h * i) / k) * Math.cos(ang), y: s.y + ((2 * h * i) / k) * Math.sin(ang) })),
+    };
   }
 
   // Forma chiusa: se il tratto ripassa vicino all'inizio, si taglia lì (chi chiude la forma va spesso un po' oltre).
@@ -295,14 +300,15 @@ export function recognizeShape(raw: Pt[]): QuickShape | null {
         x: vc.x + (i * w * Math.cos(th)) / 2 - (j * h * Math.sin(th)) / 2,
         y: vc.y + (i * w * Math.sin(th)) / 2 + (j * h * Math.cos(th)) / 2,
       });
-      return { kind: square ? 'square' : 'rectangle', points: polygonPath([at(-1, -1), at(1, -1), at(1, 1), at(-1, 1)], step).map(style) };
+      return { kind: square ? 'square' : 'rectangle', pivot: vc, points: polygonPath([at(-1, -1), at(1, -1), at(1, 1), at(-1, 1)], step).map(style) };
     }
     // Triangolo qualsiasi: resta com'è disegnato, con i lati dritti.
-    if (best === cands.find((x) => x.kind === 'triangle')) return { kind: 'triangle', points: polygonPath(v, step).map(style) };
+    if (best === cands.find((x) => x.kind === 'triangle'))
+      return { kind: 'triangle', pivot: { x: (v[0].x + v[1].x + v[2].x) / 3, y: (v[0].y + v[1].y + v[2].y) / 3 }, points: polygonPath(v, step).map(style) };
     // Poligono regolare: raddrizzato se è quasi con un lato in basso o una punta in alto.
     const vc = { x: v.reduce((s, x) => s + x.x, 0) / n, y: v.reduce((s, x) => s + x.y, 0) / n };
     const phase = snapAngle(Math.atan2(v[0].y - vc.y, v[0].x - vc.x), Math.PI / n, -Math.PI / 2, 6 * deg);
-    return { kind: best.kind, points: polygonPath(regular(n, vc, dist(v[0], vc), phase), step).map(style) };
+    return { kind: best.kind, pivot: vc, points: polygonPath(regular(n, vc, dist(v[0], vc), phase), step).map(style) };
   }
 
   if (ellErr < 0.09) {
@@ -321,7 +327,42 @@ export function recognizeShape(raw: Pt[]): QuickShape | null {
       const ey = rb * Math.sin(t);
       return style({ x: ec.x + ex * Math.cos(rot) - ey * Math.sin(rot), y: ec.y + ex * Math.sin(rot) + ey * Math.cos(rot) });
     });
-    return { kind: round ? 'circle' : 'ellipse', points: pts2 };
+    return { kind: round ? 'circle' : 'ellipse', pivot: ec, points: pts2 };
   }
   return null;
+}
+
+/**
+ * Forma appena creata, penna ancora giù (dec. 248): rotazione e scala attorno a `pivot` che portano la penna da `from` a `to`.
+ * Restituisce (a, b): il punto q diventa pivot + (a·dx − b·dy, b·dx + a·dy), con (dx, dy) = q − pivot. Gira anche sul thread dell'interfaccia.
+ */
+export function holdTransform(pivot: Pt, from: Pt, to: Pt): { a: number; b: number } {
+  'worklet';
+  const ux = from.x - pivot.x;
+  const uy = from.y - pivot.y;
+  const wx = to.x - pivot.x;
+  const wy = to.y - pivot.y;
+  const u2 = ux * ux + uy * uy;
+  // Penna troppo vicina al punto fermo: rotazione e scala non sarebbero stabili.
+  if (u2 < 16) return { a: 1, b: 0 };
+  let a = (ux * wx + uy * wy) / u2;
+  let b = (ux * wy - uy * wx) / u2;
+  const k = Math.hypot(a, b);
+  const kk = Math.min(10, Math.max(0.1, k));
+  if (k > 0) {
+    a = (a / k) * kk;
+    b = (b / k) * kk;
+  } else a = kk;
+  return { a, b };
+}
+
+/** Applica `holdTransform` ai punti (la pressione resta quella di partenza). */
+export function transformPoints(pts: Pt[], pivot: Pt, t: { a: number; b: number }): Pt[] {
+  return pts.map((q) => {
+    const dx = q.x - pivot.x;
+    const dy = q.y - pivot.y;
+    const x = pivot.x + t.a * dx - t.b * dy;
+    const y = pivot.y + t.b * dx + t.a * dy;
+    return q.p === undefined ? { x, y } : { x, y, p: q.p };
+  });
 }

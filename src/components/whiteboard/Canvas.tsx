@@ -39,7 +39,7 @@ import {
   type Ruler,
 } from './geometry';
 import { InkCanvas, usePen } from './ink';
-import { HOLD_MS, HOLD_TOLERANCE, recognizeShape, type QuickShapeKind } from './quickshape';
+import { HOLD_MS, HOLD_TOLERANCE, holdTransform, recognizeShape, transformPoints, type QuickShapeKind } from './quickshape';
 import * as haptics from '../haptics';
 import { ShapeSvg } from './shapes';
 import { StrokeShape } from './StrokeSvg';
@@ -89,8 +89,9 @@ const HANDLES = [
 ] as const;
 
 type Drag =
-  // `still`: dove la penna si è fermata (schermo); `snapped`: forma veloce che sostituisce il tratto (dec. 247).
-  | { mode: 'draw'; points: Pt[]; still: Pt; snapped?: Pt[] }
+  // `still`: dove la penna si è fermata (schermo); `snapped`: forma veloce che sostituisce il tratto (dec. 247);
+  // `shape`: la forma com'era allo scatto, il suo punto fermo e dove stava la penna, per ruotarla e ingrandirla tenendo premuto (dec. 248).
+  | { mode: 'draw'; points: Pt[]; still: Pt; snapped?: Pt[]; shape?: { base: Pt[]; pivot: Pt; from: Pt } }
   | { mode: 'drawRuler'; anchor: Pt; start: Pt }
   | { mode: 'erase'; last: Pt }
   | { mode: 'pan'; startPage: Pt; t0: Pt }
@@ -599,8 +600,14 @@ export function Canvas({
     const p = toCanvas(sp);
     switch (d.mode) {
       case 'draw': {
-        // Diventata forma veloce: il resto del movimento non conta, finché non si alza la penna.
-        if (d.snapped) return;
+        // Diventata forma veloce: finché la penna resta giù, muoverla ruota e ingrandisce la forma attorno al suo punto fermo (dec. 248).
+        if (d.snapped) {
+          if (d.shape) {
+            d.snapped = transformPoints(d.shape.base, d.shape.pivot, holdTransform(d.shape.pivot, d.shape.from, p));
+            setLive(d.snapped);
+          }
+          return;
+        }
         if (Math.hypot(sp.x - d.still.x, sp.y - d.still.y) > HOLD_TOLERANCE) {
           d.still = sp;
           armHold();
@@ -706,6 +713,7 @@ export function Canvas({
       const shape = recognizeShape(d.points);
       if (!shape) return;
       d.snapped = shape.points;
+      d.shape = { base: shape.points, pivot: shape.pivot, from: d.points[d.points.length - 1] };
       setLive(shape.points);
       showSnap(shape.kind);
     }, HOLD_MS);

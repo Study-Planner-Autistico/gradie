@@ -6,7 +6,7 @@ import { useDerivedValue, useSharedValue, type SharedValue } from 'react-native-
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 import type { Pt, Stroke } from '../../state/whiteboard';
 import { dashArray, strokeGeometry } from './geometry';
-import { HOLD_MS, HOLD_TOLERANCE, type QuickShape, type QuickShapeKind } from './quickshape';
+import { HOLD_MS, HOLD_TOLERANCE, holdTransform, type QuickShape, type QuickShapeKind } from './quickshape';
 import { strokeOpacity } from './StrokeSvg';
 
 /** Trasformazione della lavagna: punto del foglio → schermo = (p * S) + (tx, ty). */
@@ -93,6 +93,8 @@ export function usePen({
   // Forma veloce: dove la penna si è fermata (schermo) e se il tratto in corso è già diventato una forma.
   const still = useSharedValue({ x: 0, y: 0 });
   const snapped = useSharedValue(false);
+  // Forma allo scatto (punti piatti), suo punto fermo e posizione della penna: tenendo premuto la si ruota e ingrandisce (dec. 248).
+  const hold = useSharedValue<{ base: number[]; pivot: Pt; from: Pt } | null>(null);
   useEffect(() => {
     relayOn.value = relay;
     cursorOn.value = cursor;
@@ -138,9 +140,13 @@ export function usePen({
     const next: number[] = [];
     for (const p of shape.points) next.push(p.x, p.y, p.p ?? 0.5);
     const kind = shape.kind;
+    const pivot = shape.pivot;
     scheduleOnUI(() => {
       'worklet';
       if (gen.value !== g || penId.value === NONE || snapped.value) return;
+      const a = pts.value;
+      const n = a.length;
+      hold.value = { base: next, pivot, from: { x: a[n - 3], y: a[n - 2] } };
       snapped.value = true;
       pts.value = next;
       scheduleOnRN(snappedOk, kind);
@@ -167,15 +173,27 @@ export function usePen({
       scheduleOnRN(pass, 'move', x, y);
       return;
     }
-    // Già forma veloce: si aspetta solo che la penna si alzi.
-    if (snapped.value) return;
+    const { tx, ty, S } = v.value;
+    const cx = (x - tx) / S;
+    const cy = (y - ty) / S;
+    // Già forma veloce: muovendo la penna la forma ruota e si ingrandisce attorno al suo punto fermo.
+    if (snapped.value) {
+      const h = hold.value;
+      if (!h) return;
+      const { a: ka, b: kb } = holdTransform(h.pivot, h.from, { x: cx, y: cy });
+      const out: number[] = [];
+      for (let i = 0; i < h.base.length; i += 3) {
+        const dx = h.base[i] - h.pivot.x;
+        const dy = h.base[i + 1] - h.pivot.y;
+        out.push(h.pivot.x + ka * dx - kb * dy, h.pivot.y + kb * dx + ka * dy, h.base[i + 2]);
+      }
+      pts.value = out;
+      return;
+    }
     if (Math.hypot(x - still.value.x, y - still.value.y) > HOLD_TOLERANCE) {
       still.value = { x, y };
       scheduleOnRN(arm, gen.value);
     }
-    const { tx, ty, S } = v.value;
-    const cx = (x - tx) / S;
-    const cy = (y - ty) / S;
     const p = pressure.value;
     pts.modify((a) => {
       'worklet';
@@ -241,6 +259,7 @@ export function usePen({
         const { tx, ty, S } = v.value;
         pts.value = [(t0.x - tx) / S, (t0.y - ty) / S, pressure.value];
         snapped.value = false;
+        hold.value = null;
         still.value = { x: t0.x, y: t0.y };
         scheduleOnRN(arm, gen.value);
       }
